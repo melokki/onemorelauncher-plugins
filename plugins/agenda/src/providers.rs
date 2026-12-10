@@ -2,6 +2,8 @@
 use crate::{CalendarError, Snapshot};
 
 pub trait CalendarProvider {
+    fn check_access(&self) -> Result<(), CalendarError> { Ok(()) }
+    fn request_access(&mut self) -> Result<(), CalendarError> { Err(CalendarError::UnsupportedPlatform) }
     fn load(&mut self) -> Result<Snapshot, CalendarError>;
 }
 
@@ -9,13 +11,41 @@ pub trait CalendarProvider {
 pub struct NativeProvider;
 
 impl CalendarProvider for NativeProvider {
+    fn check_access(&self) -> Result<(), CalendarError> {
+        #[cfg(target_os = "macos")]
+        { crate::eventkit::check_access() }
+        #[cfg(not(target_os = "macos"))]
+        { Err(CalendarError::UnsupportedPlatform) }
+    }
+
     fn load(&mut self) -> Result<Snapshot, CalendarError> {
-        // Batch 8 will connect EventKit here. Do not silently return fake data.
-        if cfg!(target_os = "macos") {
-            Err(CalendarError::NotImplemented)
-        } else {
-            Err(CalendarError::UnsupportedPlatform)
+        #[cfg(target_os = "macos")]
+        { crate::eventkit::load() }
+        #[cfg(not(target_os = "macos"))]
+        { Err(CalendarError::UnsupportedPlatform) }
+    }
+
+    fn request_access(&mut self) -> Result<(), CalendarError> {
+        #[cfg(target_os = "macos")]
+        {
+            use std::process::{Command, Stdio};
+            match self.check_access() {
+                Ok(()) => return Ok(()),
+                Err(reason) if reason.can_request() => {},
+                Err(reason) => return Err(reason),
+            }
+            // The helper has no protocol socket or calendar data. It may outlive
+            // the foreground session while the OS prompt is visible (120s max).
+            let exe = std::env::current_exe().map_err(|_| CalendarError::ReadFailed)?;
+            let mut child = Command::new(exe).arg("--authorize-calendar")
+                .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+                .spawn().map_err(|_| CalendarError::ReadFailed)?;
+            // Reap while the session is alive; otherwise the OS reaps the helper.
+            drop(std::thread::spawn(move || { let _ = child.wait(); }));
+            Ok(())
         }
+        #[cfg(not(target_os = "macos"))]
+        { Err(CalendarError::UnsupportedPlatform) }
     }
 }
 
@@ -40,4 +70,10 @@ impl CalendarProvider for DemoProvider {
         }).collect();
         Ok(Snapshot { events, demo: true })
     }
+}
+
+/// Explicit command-line entry point; never used by protocol query handling.
+#[cfg(target_os = "macos")]
+pub fn authorize_calendar() -> Result<(), CalendarError> {
+    crate::eventkit::authorize()
 }

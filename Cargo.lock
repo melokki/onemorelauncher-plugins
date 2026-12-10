@@ -56,10 +56,12 @@ dependencies = [
 
 [[package]]
 name = "oml-plugin-agenda"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "oml-plugin-runtime",
  "oml-plugin-sdk",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

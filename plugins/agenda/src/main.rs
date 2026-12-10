@@ -65,6 +65,16 @@ fn serve(provider: impl CalendarProvider, input: &mut impl BufRead, output: &mut
 }
 
 fn main() -> io::Result<()> {
+    let mut args = std::env::args_os().skip(1);
+    if let Some(arg) = args.next() {
+        #[cfg(all(target_os = "macos", not(feature = "demo-calendar")))]
+        if arg == "--authorize-calendar" && args.next().is_none() {
+            return oml_plugin_agenda::providers::authorize_calendar()
+                .map_err(|reason| io::Error::other(reason.message()));
+        }
+        let _ = arg;
+        return Err(io::Error::other("Unsupported Agenda argument"));
+    }
     #[cfg(feature = "demo-calendar")]
     let provider = oml_plugin_agenda::providers::DemoProvider;
     #[cfg(not(feature = "demo-calendar"))]

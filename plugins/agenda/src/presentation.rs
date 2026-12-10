@@ -27,8 +27,17 @@ fn label(value: &str, max: usize, fallback: &str) -> String {
 }
 
 pub(crate) fn unavailable(reason: CalendarError) -> Schedule {
+    let items = if reason.can_request() {
+        vec![SearchResult {
+            id: "calendar-access".into(),
+            title: "Allow calendar access".into(),
+            subtitle: Some("After responding to the macOS prompt, reopen Agenda.".into()),
+            preview: None,
+            actions: vec![Action { id: "request-access".into(), label: "Allow calendar access".into() }],
+        }]
+    } else { Vec::new() };
     (
-        Vec::new(),
+        items,
         ListPresentation {
             search_placeholder: Some("Filter events...".into()),
             summary: Some(Summary {

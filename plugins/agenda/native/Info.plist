@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>org.onemorelauncher.agenda</string>
+    <key>CFBundleName</key><string>Agenda</string>
+    <key>CFBundleDisplayName</key><string>Agenda</string>
+    <key>CFBundleExecutable</key><string>oml-plugin-agenda</string>
+    <key>NSCalendarsFullAccessUsageDescription</key><string>Agenda reads your existing calendar events to show your schedule. It does not create, modify or delete events.</string>
+</dict>
+</plist>

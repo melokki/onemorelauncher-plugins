@@ -1,4 +1,6 @@
 //! Calendar domain and foreground snapshot, independent of OS calendar APIs.
+#[cfg(target_os = "macos")]
+mod eventkit;
 mod presentation;
 pub mod providers;
 
@@ -7,6 +9,8 @@ use providers::CalendarProvider;
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(target_os = "macos", derive(serde::Deserialize))]
+#[cfg_attr(target_os = "macos", serde(rename_all = "snake_case"))]
 pub enum EventStatus {
     Past,
     Current,
@@ -16,6 +20,8 @@ pub enum EventStatus {
 /// Providers normalize dates and times to the user's local calendar. The day
 /// key is chronological (e.g. YYYY-MM-DD); order sorts events within that day.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(target_os = "macos", derive(serde::Deserialize))]
+#[cfg_attr(target_os = "macos", serde(deny_unknown_fields))]
 pub struct Event {
     pub day_key: String,
     pub day_label: String,
@@ -37,14 +43,30 @@ pub struct Snapshot {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CalendarError {
-    NotImplemented,
+    NotDetermined,
+    Denied,
+    Restricted,
+    WriteOnly,
+    UnsupportedVersion,
+    ReadFailed,
+    TooManyEvents,
     UnsupportedPlatform,
 }
 
 impl CalendarError {
+    pub fn can_request(self) -> bool {
+        matches!(self, Self::NotDetermined | Self::WriteOnly)
+    }
+
     pub fn message(self) -> &'static str {
         match self {
-            Self::NotImplemented => "Native calendar access is not connected yet.",
+            Self::NotDetermined => "Calendar access is required. Select Allow calendar access to request permission.",
+            Self::Denied => "Calendar access denied. Enable access in System Settings → Privacy & Security → Calendars, then reopen Agenda.",
+            Self::Restricted => "Calendar access is restricted by system or organizational policy.",
+            Self::WriteOnly => "Reading events requires full calendar access. Select Allow calendar access.",
+            Self::UnsupportedVersion => "Agenda requires macOS 14 or newer for native calendar access.",
+            Self::ReadFailed => "Could not read the calendar. Reopen Agenda to retry.",
+            Self::TooManyEvents => "More than 4096 events in the seven-day range. Calendar selection is not available yet.",
             Self::UnsupportedPlatform => "Calendar access is not available on this platform yet.",
         }
     }
@@ -60,19 +82,21 @@ pub(crate) fn error(code: ErrorCode, message: impl Into<String>) -> ResponseMess
 /// Snapshot and action targets live only in this connection's process memory.
 pub struct Agenda<P> {
     provider: P,
-    snapshot: Option<Result<Snapshot, CalendarError>>,
+    snapshot: Option<Snapshot>,
+    permission_action: bool,
     current: Option<RequestId>,
     copies: BTreeMap<String, String>,
 }
 
 impl<P: CalendarProvider> Agenda<P> {
     pub fn new(provider: P) -> Self {
-        Self { provider, snapshot: None, current: None, copies: BTreeMap::new() }
+        Self { provider, snapshot: None, permission_action: false, current: None, copies: BTreeMap::new() }
     }
 
     pub fn query(&mut self, id: RequestId, query: &Query) -> ResponseMessage {
         self.current = None;
         self.copies.clear();
+        self.permission_action = false;
         if query.mode.as_deref().is_some_and(|mode| mode != "schedule")
             || query.context.is_some() || !query.settings.is_empty()
         {
@@ -81,14 +105,21 @@ impl<P: CalendarProvider> Agenda<P> {
         if query.limit == 0 || query.limit > oml_plugin_sdk::protocol::MAX_RESULTS {
             return error(ErrorCode::InvalidRequest, "Invalid result limit");
         }
-        let snapshot = self.snapshot.get_or_insert_with(|| {
-            let mut snapshot = self.provider.load()?;
-            snapshot.events.sort_by(|a, b| (&a.day_key, a.order).cmp(&(&b.day_key, b.order)));
-            Ok(snapshot)
+        let available = self.provider.check_access().and_then(|()| {
+            if self.snapshot.is_none() {
+                let mut snapshot = self.provider.load()?;
+                snapshot.events.sort_by(|a, b| (&a.day_key, a.order).cmp(&(&b.day_key, b.order)));
+                self.snapshot = Some(snapshot);
+            }
+            Ok(())
         });
-        let (items, presentation, copies) = match snapshot {
-            Ok(snapshot) => presentation::schedule(snapshot, query),
-            Err(reason) => presentation::unavailable(*reason),
+        let (items, presentation, copies) = match available {
+            Ok(()) => presentation::schedule(self.snapshot.as_ref().expect("loaded snapshot"), query),
+            Err(reason) => {
+                self.snapshot = None;
+                self.permission_action = reason.can_request();
+                presentation::unavailable(reason)
+            }
         };
         if oml_plugin_sdk::protocol::validate_results(&items, query.limit).is_err()
             || presentation.validate(&items).is_err()
@@ -103,6 +134,25 @@ impl<P: CalendarProvider> Agenda<P> {
     pub fn invoke(&mut self, invocation: &Invocation) -> ResponseMessage {
         if self.current != Some(invocation.query_id) {
             return error(ErrorCode::StaleResult, "Event selection is no longer current");
+        }
+        if invocation.result_id == "calendar-access" && invocation.action_id == "request-access" {
+            if !self.permission_action {
+                return error(ErrorCode::StaleResult, "Permission action is no longer current");
+            }
+            self.current = None;
+            self.permission_action = false;
+            self.snapshot = None;
+            return match self.provider.request_access() {
+                Ok(()) => ResponseMessage::Invoked { outcome: Outcome::Done },
+                Err(reason) => error(ErrorCode::Internal, reason.message()),
+            };
+        }
+        if let Err(reason) = self.provider.check_access() {
+            self.current = None;
+            self.copies.clear();
+            self.permission_action = false;
+            self.snapshot = None;
+            return error(ErrorCode::Internal, reason.message());
         }
         if invocation.action_id != "copy-details" {
             return error(ErrorCode::InvalidRequest, "Unknown Agenda action");
@@ -119,6 +169,7 @@ impl<P: CalendarProvider> Agenda<P> {
         if self.current == Some(target) {
             self.current = None;
             self.copies.clear();
+            self.permission_action = false;
         }
     }
 }
@@ -127,7 +178,9 @@ impl<P: CalendarProvider> Agenda<P> {
 mod tests {
     use super::*;
     use oml_plugin_sdk::{manifest::{Lifecycle, Manifest}, protocol::MAX_RESULTS};
-    use providers::{DemoProvider, NativeProvider};
+    use providers::DemoProvider;
+    #[cfg(not(target_os = "macos"))]
+    use providers::NativeProvider;
     use std::{cell::Cell, rc::Rc};
 
     fn query(text: &str, limit: u16) -> Query {
@@ -201,11 +254,54 @@ mod tests {
         assert!(matches!(agenda.invoke(&Invocation { query_id: 1, result_id: "event-0".into(), action_id: "copy-details".into() }), ResponseMessage::Error { code: ErrorCode::StaleResult, .. }));
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn native_provider_never_returns_fictional_events() {
         let mut agenda = Agenda::new(NativeProvider);
         let ResponseMessage::PresentedResults { items, presentation } = agenda.query(1, &query("", MAX_RESULTS)) else { panic!("expected status presentation") };
         assert!(items.is_empty());
-        assert_eq!(presentation.summary.unwrap().subtitle.unwrap(), if cfg!(target_os = "macos") { CalendarError::NotImplemented.message() } else { CalendarError::UnsupportedPlatform.message() });
+        assert_eq!(presentation.summary.unwrap().subtitle.unwrap(), CalendarError::UnsupportedPlatform.message());
     }
+
+    struct PermissionProvider {
+        state: Rc<Cell<Result<(), CalendarError>>>,
+        requests: Rc<Cell<u32>>,
+    }
+    impl CalendarProvider for PermissionProvider {
+        fn check_access(&self) -> Result<(), CalendarError> { self.state.get() }
+        fn load(&mut self) -> Result<Snapshot, CalendarError> {
+            self.check_access()?;
+            Ok(Snapshot { events: Vec::new(), demo: false })
+        }
+        fn request_access(&mut self) -> Result<(), CalendarError> {
+            self.requests.set(self.requests.get() + 1);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn permission_request_requires_current_explicit_action() {
+        let state = Rc::new(Cell::new(Err(CalendarError::NotDetermined)));
+        let requests = Rc::new(Cell::new(0));
+        let mut agenda = Agenda::new(PermissionProvider { state: state.clone(), requests: requests.clone() });
+        let ResponseMessage::PresentedResults { items, .. } = agenda.query(1, &query("", MAX_RESULTS)) else { panic!("expected status") };
+        assert_eq!(items[0].id, "calendar-access");
+        assert_eq!(requests.get(), 0);
+        let mut invocation = Invocation { query_id: 0, result_id: "calendar-access".into(), action_id: "request-access".into() };
+        assert!(matches!(agenda.invoke(&invocation), ResponseMessage::Error { code: ErrorCode::StaleResult, .. }));
+        invocation.query_id = 1;
+        assert!(matches!(agenda.invoke(&invocation), ResponseMessage::Invoked { outcome: Outcome::Done }));
+        assert_eq!(requests.get(), 1);
+        assert!(matches!(agenda.invoke(&invocation), ResponseMessage::Error { .. }));
+        state.set(Ok(()));
+        let ResponseMessage::PresentedResults { items, presentation } = agenda.query(2, &query("", MAX_RESULTS)) else { panic!("expected schedule") };
+        assert!(items.is_empty());
+        assert_eq!(presentation.summary.unwrap().title, "Your schedule");
+        state.set(Err(CalendarError::Denied));
+        let ResponseMessage::PresentedResults { items, presentation } = agenda.query(3, &query("", MAX_RESULTS)) else { panic!("expected denied") };
+        assert!(items.is_empty());
+        assert_eq!(presentation.summary.unwrap().subtitle.unwrap(), CalendarError::Denied.message());
+        assert!(agenda.snapshot.is_none());
+    }
+
 }

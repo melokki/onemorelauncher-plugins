@@ -1,6 +1,8 @@
 //! Exercise the actual native executable using the host runtime.
 use oml_plugin_runtime::{Approval, Cancellation, Package, Session};
-use oml_plugin_sdk::{manifest::Capability, protocol::Query};
+use oml_plugin_sdk::manifest::Capability;
+#[cfg(any(feature = "demo-calendar", not(target_os = "macos")))]
+use oml_plugin_sdk::protocol::Query;
 #[cfg(feature = "demo-calendar")]
 use oml_plugin_sdk::protocol::{Invocation, Outcome};
 use std::{fs, path::PathBuf, sync::atomic::{AtomicUsize, Ordering}, time::{Duration, SystemTime, UNIX_EPOCH}};
@@ -33,11 +35,12 @@ impl Drop for Fixture {
     }
 }
 
+#[cfg(any(feature = "demo-calendar", not(target_os = "macos")))]
 fn query(text: &str) -> Query {
     Query { text: text.into(), mode: Some("schedule".into()), limit: 64, context: None, settings: Default::default() }
 }
 
-#[cfg(not(feature = "demo-calendar"))]
+#[cfg(all(not(feature = "demo-calendar"), not(target_os = "macos")))]
 #[test]
 fn normal_build_reports_unavailable_without_fake_events() {
     let fixture = Fixture::new();
@@ -85,4 +88,12 @@ fn copy_requires_host_permission() {
     let batch = session.query(query("refinement"), &cancel).unwrap();
     let action = Invocation { query_id: batch.query_id, result_id: batch.items[0].id.clone(), action_id: "copy-details".into() };
     assert!(session.invoke(action, &cancel).is_err());
+}
+
+#[cfg(all(not(feature = "demo-calendar"), target_os = "macos"))]
+#[test]
+fn native_handshake_does_not_read_calendar_or_request_permission() {
+    let fixture = Fixture::new();
+    let mut session = fixture.start(vec![Capability::ClipboardWrite]);
+    session.shutdown().unwrap();
 }

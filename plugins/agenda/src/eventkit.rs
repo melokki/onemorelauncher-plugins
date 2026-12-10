@@ -1,0 +1,82 @@
+//! Narrow, macOS-only C ABI. Allocation and deallocation use the same adapter.
+#![allow(unsafe_code)]
+
+use crate::{CalendarError, Event, Snapshot};
+use std::{ffi::{CStr, c_char, c_int}, ptr::NonNull};
+
+unsafe extern "C" {
+    fn agenda_calendar_status() -> c_int;
+    fn agenda_calendar_authorize() -> c_int;
+    fn agenda_calendar_read(status: *mut c_int) -> *mut c_char;
+    fn agenda_calendar_free(data: *mut c_char);
+}
+
+fn status(code: c_int) -> Result<(), CalendarError> {
+    match code {
+        0 => Ok(()),
+        1 => Err(CalendarError::NotDetermined),
+        2 => Err(CalendarError::Denied),
+        3 => Err(CalendarError::Restricted),
+        4 => Err(CalendarError::WriteOnly),
+        5 => Err(CalendarError::UnsupportedVersion),
+        7 => Err(CalendarError::TooManyEvents),
+        _ => Err(CalendarError::ReadFailed),
+    }
+}
+
+pub(crate) fn check_access() -> Result<(), CalendarError> {
+    // SAFETY: no arguments or borrowed memory; native function returns a status code.
+    status(unsafe { agenda_calendar_status() })
+}
+
+pub(crate) fn authorize() -> Result<(), CalendarError> {
+    // SAFETY: no arguments; executed only in the explicit helper process.
+    status(unsafe { agenda_calendar_authorize() })
+}
+
+struct NativeJson(NonNull<c_char>);
+impl Drop for NativeJson {
+    fn drop(&mut self) {
+        // SAFETY: unique pointer allocated by agenda_calendar_read; freed exactly once.
+        unsafe { agenda_calendar_free(self.0.as_ptr()) };
+    }
+}
+
+pub(crate) fn load() -> Result<Snapshot, CalendarError> {
+    let mut code = 0;
+    // SAFETY: valid writable status pointer; returned pointer is either NULL or
+    // a malloc-owned NUL-terminated buffer with the native size limit enforced.
+    let raw = unsafe { agenda_calendar_read(&mut code) };
+    let json = NonNull::new(raw).map(NativeJson);
+    status(code)?;
+    let json = json.ok_or(CalendarError::ReadFailed)?;
+    // SAFETY: buffer is owned by NativeJson and lives throughout decoding.
+    let bytes = unsafe { CStr::from_ptr(json.0.as_ptr()) }.to_bytes();
+    let events: Vec<Event> = serde_json::from_slice(bytes).map_err(|_| CalendarError::ReadFailed)?;
+    check_access()?;
+    Ok(Snapshot { events, demo: false })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_status_mapping_is_fail_closed() {
+        assert_eq!(status(0), Ok(()));
+        assert_eq!(status(1), Err(CalendarError::NotDetermined));
+        assert_eq!(status(2), Err(CalendarError::Denied));
+        assert_eq!(status(3), Err(CalendarError::Restricted));
+        assert_eq!(status(4), Err(CalendarError::WriteOnly));
+        assert_eq!(status(5), Err(CalendarError::UnsupportedVersion));
+        assert_eq!(status(7), Err(CalendarError::TooManyEvents));
+        assert_eq!(status(123), Err(CalendarError::ReadFailed));
+    }
+
+    #[test]
+    fn native_json_contract_decodes_without_calendar_access() {
+        let event: Event = serde_json::from_str(r#"{"day_key":"2026-12-10","day_label":"Today","order":123,"title":"Example","calendar":"Example calendar","time":"10:00 – 11:00","status":"upcoming","attendees":null,"recurring":false}"#).unwrap();
+        assert_eq!(event.status, crate::EventStatus::Upcoming);
+        assert_eq!(event.attendees, None);
+    }
+}
