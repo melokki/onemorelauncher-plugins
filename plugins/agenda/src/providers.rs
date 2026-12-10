@@ -15,14 +15,22 @@ impl CalendarProvider for NativeProvider {
     fn check_access(&self) -> Result<(), CalendarError> {
         #[cfg(target_os = "macos")]
         { crate::eventkit::check_access() }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(agenda_eds)]
+        { Ok(()) } // Desktop service access is checked during the native read.
+        #[cfg(all(target_os = "linux", not(agenda_eds)))]
+        { Err(CalendarError::LinuxDependenciesMissing) }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         { Err(CalendarError::UnsupportedPlatform) }
     }
 
     fn load(&mut self, days: u8) -> Result<Snapshot, CalendarError> {
         #[cfg(target_os = "macos")]
         { crate::eventkit::load(days) }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(agenda_eds)]
+        { crate::eds::load(days) }
+        #[cfg(all(target_os = "linux", not(agenda_eds)))]
+        { let _ = days; Err(CalendarError::LinuxDependenciesMissing) }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         { let _ = days; Err(CalendarError::UnsupportedPlatform) }
     }
 

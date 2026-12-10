@@ -1,7 +1,7 @@
 //! Exercise the actual native executable using the host runtime.
 use oml_plugin_runtime::{Approval, Cancellation, Package, Session};
 use oml_plugin_sdk::manifest::Capability;
-#[cfg(any(feature = "demo-calendar", not(target_os = "macos")))]
+#[cfg(any(feature = "demo-calendar", not(any(target_os = "macos", agenda_eds))))]
 use oml_plugin_sdk::protocol::Query;
 #[cfg(feature = "demo-calendar")]
 use oml_plugin_sdk::protocol::{Invocation, Outcome};
@@ -35,12 +35,12 @@ impl Drop for Fixture {
     }
 }
 
-#[cfg(any(feature = "demo-calendar", not(target_os = "macos")))]
+#[cfg(any(feature = "demo-calendar", not(any(target_os = "macos", agenda_eds))))]
 fn query(text: &str) -> Query {
     Query { text: text.into(), mode: Some("schedule".into()), limit: 64, context: None, settings: Default::default(), filters: Default::default() }
 }
 
-#[cfg(all(not(feature = "demo-calendar"), not(target_os = "macos")))]
+#[cfg(all(not(feature = "demo-calendar"), not(any(target_os = "macos", agenda_eds))))]
 #[test]
 fn normal_build_reports_unavailable_without_fake_events() {
     let fixture = Fixture::new();
@@ -90,7 +90,7 @@ fn copy_requires_host_permission() {
     assert!(session.invoke(action, &cancel).is_err());
 }
 
-#[cfg(all(not(feature = "demo-calendar"), target_os = "macos"))]
+#[cfg(all(not(feature = "demo-calendar"), any(target_os = "macos", agenda_eds)))]
 #[test]
 fn native_handshake_does_not_read_calendar_or_request_permission() {
     let fixture = Fixture::new();

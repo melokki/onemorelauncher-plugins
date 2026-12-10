@@ -1,6 +1,6 @@
 [package]
 name = "oml-plugin-agenda"
-version = "0.1.6"
+version = "0.1.7"
 edition.workspace = true
 publish.workspace = true
 
@@ -11,7 +11,7 @@ demo-calendar = []
 [dependencies]
 oml-plugin-sdk.workspace = true
 
-[target.'cfg(target_os = "macos")'.dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
@@ -19,5 +19,5 @@ serde_json = "1"
 oml-plugin-runtime.workspace = true
 
 [lints.rust]
-# All Rust code denies unsafe except the small private EventKit FFI module.
+# All Rust code denies unsafe except the small private native calendar FFI modules.
 unsafe_code = "deny"

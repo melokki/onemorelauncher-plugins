@@ -116,7 +116,7 @@ fn meet_code(code: &str) -> bool {
     })
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", agenda_eds))]
 pub(crate) fn deserialize_candidates<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Meeting>, D::Error> {
     use serde::Deserialize;
     let candidates = Vec::<String>::deserialize(deserializer)?;

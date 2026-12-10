@@ -29,6 +29,20 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - name: Install Linux calendar development dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libecal2.0-dev libedataserver1.2-dev libjson-glib-dev
+          echo AGENDA_REQUIRE_EDS=1 >> "$GITHUB_ENV"
+      - name: Test native Linux event normalization
+        if: runner.os == 'Linux'
+        working-directory: one-more-launcher-plugins
+        run: |
+          cc -std=gnu11 -Wall -Wextra -Werror=implicit-function-declaration \
+            plugins/agenda/native/eds_test.c -o /tmp/agenda-eds-test \
+            $(pkg-config --cflags --libs libecal-2.0 libedataserver-1.2 json-glib-1.0)
+          TZ=Europe/Bucharest /tmp/agenda-eds-test
       - name: Format, check, test and build
         working-directory: one-more-launcher-plugins
         run: |

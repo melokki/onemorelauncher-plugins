@@ -1,6 +1,8 @@
 //! Calendar domain and foreground snapshot, independent of OS calendar APIs.
 #[cfg(target_os = "macos")]
 mod eventkit;
+#[cfg(agenda_eds)]
+mod eds;
 mod presentation;
 mod preferences;
 pub mod meetings;
@@ -12,8 +14,8 @@ use preferences::Preferences;
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(target_os = "macos", derive(serde::Deserialize))]
-#[cfg_attr(target_os = "macos", serde(rename_all = "snake_case"))]
+#[cfg_attr(any(target_os = "macos", agenda_eds), derive(serde::Deserialize))]
+#[cfg_attr(any(target_os = "macos", agenda_eds), serde(rename_all = "snake_case"))]
 pub enum EventStatus {
     Past,
     Current,
@@ -23,21 +25,21 @@ pub enum EventStatus {
 /// Providers normalize dates and times to the user's local calendar. The day
 /// key is chronological (e.g. YYYY-MM-DD); order sorts events within that day.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(target_os = "macos", derive(serde::Deserialize))]
-#[cfg_attr(target_os = "macos", serde(deny_unknown_fields))]
+#[cfg_attr(any(target_os = "macos", agenda_eds), derive(serde::Deserialize))]
+#[cfg_attr(any(target_os = "macos", agenda_eds), serde(deny_unknown_fields))]
 pub struct Event {
     pub day_key: String,
     pub day_label: String,
     pub order: i64,
     pub title: String,
     pub calendar: String,
-    #[cfg_attr(target_os = "macos", serde(default))]
+    #[cfg_attr(any(target_os = "macos", agenda_eds), serde(default))]
     pub calendar_id: String,
     pub time: String,
     pub status: EventStatus,
     pub attendees: Option<u32>,
     pub recurring: bool,
-    #[cfg_attr(target_os = "macos", serde(rename = "meeting_candidates", default, deserialize_with = "meetings::deserialize_candidates"))]
+    #[cfg_attr(any(target_os = "macos", agenda_eds), serde(rename = "meeting_candidates", default, deserialize_with = "meetings::deserialize_candidates"))]
     pub meeting: Option<meetings::Meeting>,
 }
 
@@ -59,6 +61,9 @@ pub enum CalendarError {
     DecodeFailed,
     TooManyEvents,
     UnsupportedPlatform,
+    LinuxDependenciesMissing,
+    LinuxCalendarServiceUnavailable,
+    LinuxNoCalendars,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,6 +102,9 @@ impl CalendarError {
             Self::ReadFailed => "Could not read the calendar. Reopen Agenda to retry.",
             Self::DecodeFailed => "Calendar data could not be decoded (Agenda adapter). Reopen Agenda to retry.",
             Self::TooManyEvents => "More than 4096 events in the selected range. Reduce Schedule duration in Agenda preferences, then reopen.",
+            Self::LinuxDependenciesMissing => "Linux calendar adapter not built. Install Evolution Data Server development packages and rebuild Agenda.",
+            Self::LinuxCalendarServiceUnavailable => "Evolution Data Server is unavailable. Check your desktop calendar service and reopen Agenda.",
+            Self::LinuxNoCalendars => "No enabled calendars found. Configure a calendar in Evolution or your desktop calendar settings, then reopen Agenda.",
             Self::UnsupportedPlatform => "Calendar access is not available on this platform yet.",
         }
     }
@@ -232,7 +240,7 @@ mod tests {
     use super::*;
     use oml_plugin_sdk::{manifest::{Lifecycle, Manifest}, protocol::MAX_RESULTS};
     use providers::DemoProvider;
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", agenda_eds)))]
     use providers::NativeProvider;
     use std::{cell::Cell, rc::Rc};
 
@@ -411,13 +419,14 @@ mod tests {
         assert!(matches!(agenda.invoke(&Invocation { query_id: 1, result_id: "event-0".into(), action_id: "copy-details".into() }), ResponseMessage::Error { code: ErrorCode::StaleResult, .. }));
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", agenda_eds)))]
     #[test]
     fn native_provider_never_returns_fictional_events() {
         let mut agenda = Agenda::new(NativeProvider);
         let ResponseMessage::PresentedResults { items, presentation } = agenda.query(1, &query("", MAX_RESULTS)) else { panic!("expected status presentation") };
         assert!(items.is_empty());
-        assert_eq!(presentation.summary.unwrap().subtitle.unwrap(), CalendarError::UnsupportedPlatform.message());
+        let reason = if cfg!(target_os = "linux") { CalendarError::LinuxDependenciesMissing } else { CalendarError::UnsupportedPlatform };
+        assert_eq!(presentation.summary.unwrap().subtitle.unwrap(), reason.message());
     }
 
     struct PermissionProvider {

@@ -3,7 +3,7 @@
 Agenda is a separate foreground-session plugin with a `schedule` command,
 optional global shortcut, grouped native presentation, clipboard and open-link
 permissions for selected events. The normal build reads native calendars on
-macOS 14 or newer through EventKit. Other systems display an unsupported state.
+macOS 14 or newer through EventKit, or Linux through Evolution Data Server (EDS) when its native development libraries are available at build time. Other systems display an unsupported state.
 It never falls back to demo data. Recognized Teams, Meet, Zoom and Webex links
 are available as explicit event actions.
 
@@ -11,9 +11,8 @@ are available as explicit event actions.
 
 In Manager → Extensions → Discover, refresh the official catalogue and select
 Agenda → Review & install → Build & install disabled. Enable Agenda after
-reviewing its capabilities. The source build requires Git, Rust/Cargo and Xcode
-Command Line Tools with a macOS 14+ SDK. Calendar access is currently supported
-on macOS 14 or newer only; Linux builds report an unsupported state. The current
+reviewing its capabilities. The source build requires Git and Rust/Cargo; on macOS it also requires Xcode
+Command Line Tools with a macOS 14+ SDK. On Linux, see the EDS setup below. The current
 catalogue schema does not hide unsupported platforms. Existing local installs
 of the same version do not need reinstalling to appear as official catalogue
 members. Marketplace updates require a newer version.
@@ -78,8 +77,8 @@ names, calendar names, times, attendee counts and recurrence status, and
 scans event URLs, locations and notes for direct conferencing destinations.
 Only bounded URL candidates cross the native adapter boundary. Only the first
 recognized meeting link is retained per event, not raw notes or attendee
-identities. OS authorization is checked on each query and before invoking an
-event action; revocation discards the snapshot on the next such interaction. Native plugins are not sandboxed by the host SDK.
+identities. On macOS, OS authorization is checked on each query and before invoking an
+event action; revocation discards the snapshot on the next such interaction. Linux uses the desktop calendar service and refreshes access on reopening. Native plugins are not sandboxed by the host SDK.
 
 ### Developer-only preview
 
@@ -89,8 +88,7 @@ macOS native runtime tests only perform the handshake, not access personal
 calendars. Do not install the demo over a normal build of the same version;
 use Manager to uninstall/reinstall if switching between those builds.
 Agenda is listed in the official source catalogue. Native installation and
-permission behavior still require validation on the installed launcher. Linux
-support and richer event descriptions remain future batches.
+permission behavior still require validation on the installed launcher. Linux support is experimental; richer event descriptions remain a future improvement.
 
 ### Meeting actions
 
@@ -120,7 +118,7 @@ support and richer event descriptions remain future batches.
 Choose a calendar using the filter button or Alt+Down, then arrow keys and Enter.
 Escape cancels the chooser. The choices include All calendars and calendars
 with events in the configured date range (up to 63 individual calendars). Filtering
-and text search combine; changing either does not reload EventKit. Reopening
+and text search combine; changing either does not reload the native provider. Reopening
 Agenda resets the filter to the configured default (all calendars if unset). Calendars with duplicate names remain distinct by
 native calendar identifier; only local opaque option IDs leave the plugin.
 The next-event summary follows the selected calendar, independent of text search.
@@ -146,3 +144,46 @@ status is evaluated when Agenda opens, not inferred from host action grants.
 The denied-state action opens System Settings (not a private deep link); follow
 the on-screen instructions to the Calendars pane. No OS permission is requested
 or settings opened automatically. Restricted access remains informational.
+
+### Linux: Evolution Data Server (experimental)
+
+Agenda uses the enabled event calendars exposed by EDS in the current user's
+D-Bus desktop session. It does not read arbitrary calendar files, launch a
+calendar daemon itself, configure accounts, or ask for macOS-style consent.
+EDS may be D-Bus activated and may synchronize configured accounts according
+to its own settings. The plugin never writes calendar events or calls a remote
+calendar API directly. Close Agenda to release the foreground snapshot.
+
+On Pop!_OS / Ubuntu, install native build prerequisites before installing or
+updating Agenda from Marketplace:
+
+```sh
+sudo apt install evolution-data-server pkg-config libecal2.0-dev libedataserver1.2-dev libjson-glib-dev
+```
+
+A calendar application such as Evolution or GNOME Calendar must expose an
+account/calendar through EDS; an account in a browser alone is not sufficient.
+Test with a local calendar first. No additional launcher SDK pin change is
+required. The build detects EDS (libecal 3.34+, GLib 2.68+) using pkg-config;
+without the libraries, Agenda builds a status-only Linux fallback. If that
+fallback was installed, uninstall/reinstall via Manager after installing the
+libraries (same-version updates may be refused). Normal native builds link
+the distribution's EDS libraries. No cross-compilation is attempted.
+
+For developers, enforce the native adapter build with:
+
+```sh
+AGENDA_REQUIRE_EDS=1 cargo test -p oml-plugin-agenda --locked
+AGENDA_REQUIRE_EDS=1 cargo clippy -p oml-plugin-agenda --all-targets --locked -- -D warnings
+```
+
+The native synthetic test in CI checks JSON booleans, date-only events,
+local time conversion, meeting candidate extraction and cancellation without
+accessing personal calendars. Real EDS recurrence exceptions, remote account
+availability, and cold-start latency must be tested on a desktop. The existing
+host request deadline is two seconds; cold or offline services may time out.
+EDS exposes a void recurrence generation API: the adapter preflights the
+bounded query to detect read failures, but errors during later expansion
+cannot always be distinguished from an empty/partial schedule. On Linux,
+calendar access changes are reflected on reopening, not immediately in an
+existing snapshot. No automatic account authentication flow is implemented.
