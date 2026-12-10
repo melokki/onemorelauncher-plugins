@@ -90,16 +90,17 @@ static NSNumber *recurrence_flag(NSUInteger rule_count) {
 
 // Return a malloc-owned, NUL-terminated UTF-8 JSON array, or NULL on error.
 // This function never requests permission; it is called only from a query.
-char *agenda_calendar_read(int *status) {
+char *agenda_calendar_read(int *status, int days) {
     @autoreleasepool {
         *status = agenda_calendar_status();
         if (*status != OK) return NULL;
+        if (days < 1 || days > 30) { *status = FAILED; return NULL; }
         EKEventStore *store = [[EKEventStore alloc] init];
         NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
         calendar.timeZone = [NSTimeZone localTimeZone];
         NSDate *now = [NSDate date];
         NSDate *start = [calendar startOfDayForDate:now];
-        NSDate *end = [calendar dateByAddingUnit:NSCalendarUnitDay value:7 toDate:start options:0];
+        NSDate *end = [calendar dateByAddingUnit:NSCalendarUnitDay value:days toDate:start options:0];
         NSDate *tomorrow = [calendar dateByAddingUnit:NSCalendarUnitDay value:1 toDate:start options:0];
         if (!end || !tomorrow) { *status = FAILED; return NULL; }
         NSPredicate *predicate = [store predicateForEventsWithStartDate:start endDate:end calendars:nil];

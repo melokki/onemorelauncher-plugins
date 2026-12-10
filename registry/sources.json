@@ -12,7 +12,7 @@
     },
     {
       "id": "org.onemorelauncher.agenda",
-      "version": "0.1.5",
+      "version": "0.1.6",
       "protocol": 1,
       "cargo_package": "oml-plugin-agenda",
       "manifest": "plugins/agenda/plugin.ron"

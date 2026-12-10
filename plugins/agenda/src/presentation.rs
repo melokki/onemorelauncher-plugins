@@ -1,4 +1,4 @@
-use crate::{CalendarError, EventStatus, Snapshot};
+use crate::{CalendarError, EventStatus, Snapshot, preferences::Preferences};
 use oml_plugin_sdk::{
     presentation::{Accessory, Filter, FilterOption, Group, Icon, ListPresentation, RowPresentation, StatusKind, Summary, SummaryItem, Tone},
     protocol::{Action, Query, SearchResult},
@@ -33,13 +33,13 @@ fn label(value: &str, max: usize, fallback: &str) -> String {
 }
 
 pub(crate) fn unavailable(reason: CalendarError) -> Schedule {
-    let items = if reason.can_request() {
+    let items = if let Some(action) = reason.permission_action() {
         vec![SearchResult {
             id: "calendar-access".into(),
-            title: "Allow calendar access".into(),
+            title: action.label().into(),
             subtitle: None,
             preview: None,
-            actions: vec![Action { id: "request-access".into(), label: "Allow calendar access".into() }],
+            actions: vec![Action { id: action.id().into(), label: action.label().into() }],
         }]
     } else { Vec::new() };
     (
@@ -47,7 +47,7 @@ pub(crate) fn unavailable(reason: CalendarError) -> Schedule {
         ListPresentation {
             status: Some(if reason.can_request() { StatusKind::Info } else { StatusKind::Error }),
             summary: Some(Summary {
-                title: if reason.can_request() { "Calendar access required".into() } else { "Agenda".into() },
+                title: if reason.can_request() { "Calendar access required".into() } else if reason == CalendarError::Denied { "Calendar access denied".into() } else { "Agenda".into() },
                 subtitle: Some(if reason.can_request() { "Allow calendar access in the macOS prompt, then reopen Agenda. Your events stay on this device.".into() } else { reason.message().into() }),
                 secondary: None,
             }),
@@ -57,7 +57,7 @@ pub(crate) fn unavailable(reason: CalendarError) -> Schedule {
     )
 }
 
-pub(crate) fn schedule(snapshot: &Snapshot, query: &Query) -> Schedule {
+pub(crate) fn schedule(snapshot: &Snapshot, query: &Query, preferences: &Preferences) -> Schedule {
     let needle = query.text.trim().to_lowercase();
     let calendar_key = |event: &crate::Event| if event.calendar_id.is_empty() { event.calendar.clone() } else { event.calendar_id.clone() };
     let calendars: BTreeMap<_, _> = snapshot.events.iter().map(|event| (calendar_key(event), label(&event.calendar, 100, "Calendar"))).collect();
@@ -67,8 +67,25 @@ pub(crate) fn schedule(snapshot: &Snapshot, query: &Query) -> Schedule {
         let display = if duplicate { format!("{name} ({})", index + 1) } else { name.clone() };
         (key.clone(), FilterOption { id: format!("calendar-{index}"), label: display })
     }).collect();
-    let selected = query.filters.get("calendar").and_then(|id| options.iter().find(|(_, option)| &option.id == id));
+    // An explicit session selection, including "all", overrides the saved default.
+    // Never persist snapshot-local option IDs. A name must identify exactly one
+    // calendar in this snapshot; missing or ambiguous names fall back to all.
+    let selected = if let Some(id) = query.filters.get("calendar") {
+        options.iter().find(|(_, option)| &option.id == id)
+    } else if preferences.default_calendar.is_empty() {
+        None
+    } else {
+        let keys: std::collections::BTreeSet<_> = snapshot.events.iter()
+            .filter(|event| event.calendar.trim() == preferences.default_calendar.as_str())
+            .map(calendar_key).collect();
+        if keys.len() == 1 {
+            keys.first().and_then(|key| options.iter().find(|(candidate, _)| candidate == key))
+        } else { None }
+    };
     let matches_calendar = |event: &crate::Event| selected.is_none_or(|(key, _)| calendar_key(event).as_str() == key.as_str());
+    let visible = |event: &crate::Event| matches_calendar(event)
+        && (preferences.show_past || event.status != EventStatus::Past)
+        && (preferences.show_all_day || event.time != "All day");
     let filters = if options.is_empty() { Vec::new() } else {
         vec![Filter { id: "calendar".into(), label: "Calendar".into(),
             selected: selected.map_or_else(|| "all".into(), |(_, option)| option.id.clone()),
@@ -82,10 +99,10 @@ pub(crate) fn schedule(snapshot: &Snapshot, query: &Query) -> Schedule {
     let mut previous_day = None;
     let mut matched = 0;
     // The next timed event is independent of the current text filter.
-    let next = snapshot.events.iter().find(|event| matches_calendar(event) && event.status == EventStatus::Current && event.time != "All day")
-        .or_else(|| snapshot.events.iter().find(|event| matches_calendar(event) && event.status == EventStatus::Upcoming && event.time != "All day"));
+    let next = snapshot.events.iter().find(|event| visible(event) && event.status == EventStatus::Current && event.time != "All day")
+        .or_else(|| snapshot.events.iter().find(|event| visible(event) && event.status == EventStatus::Upcoming && event.time != "All day"));
     for (index, event) in snapshot.events.iter().enumerate() {
-        if !matches_calendar(event) { continue; }
+        if !visible(event) { continue; }
         if !needle.is_empty()
             && ![&event.title, &event.calendar, &event.day_label, &event.time]
                 .iter()

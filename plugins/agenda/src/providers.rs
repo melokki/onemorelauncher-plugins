@@ -4,7 +4,8 @@ use crate::{CalendarError, Snapshot};
 pub trait CalendarProvider {
     fn check_access(&self) -> Result<(), CalendarError> { Ok(()) }
     fn request_access(&mut self) -> Result<(), CalendarError> { Err(CalendarError::UnsupportedPlatform) }
-    fn load(&mut self) -> Result<Snapshot, CalendarError>;
+    fn open_settings(&mut self) -> Result<(), CalendarError> { Err(CalendarError::UnsupportedPlatform) }
+    fn load(&mut self, days: u8) -> Result<Snapshot, CalendarError>;
 }
 
 #[derive(Default)]
@@ -18,9 +19,25 @@ impl CalendarProvider for NativeProvider {
         { Err(CalendarError::UnsupportedPlatform) }
     }
 
-    fn load(&mut self) -> Result<Snapshot, CalendarError> {
+    fn load(&mut self, days: u8) -> Result<Snapshot, CalendarError> {
         #[cfg(target_os = "macos")]
-        { crate::eventkit::load() }
+        { crate::eventkit::load(days) }
+        #[cfg(not(target_os = "macos"))]
+        { let _ = days; Err(CalendarError::UnsupportedPlatform) }
+    }
+
+    fn open_settings(&mut self) -> Result<(), CalendarError> {
+        #[cfg(target_os = "macos")]
+        {
+            // Fixed destination only; never use calendar content as a command argument.
+            let status = std::process::Command::new("/usr/bin/open")
+                .args(["-b", "com.apple.systempreferences"])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status().map_err(|_| CalendarError::ReadFailed)?;
+            if status.success() { Ok(()) } else { Err(CalendarError::ReadFailed) }
+        }
         #[cfg(not(target_os = "macos"))]
         { Err(CalendarError::UnsupportedPlatform) }
     }
@@ -55,7 +72,7 @@ pub struct DemoProvider;
 
 #[cfg(any(test, feature = "demo-calendar"))]
 impl CalendarProvider for DemoProvider {
-    fn load(&mut self) -> Result<Snapshot, CalendarError> {
+    fn load(&mut self, days: u8) -> Result<Snapshot, CalendarError> {
         use crate::{Event, EventStatus};
         let events = [
             ("01", "Sample day 1", 900, "Demo stand-up", "Work (demo)", "09:00 – 09:30", EventStatus::Past, Some(8), true),
@@ -65,7 +82,7 @@ impl CalendarProvider for DemoProvider {
             ("02", "Sample day 2", 1000, "Demo stand-up", "Work (demo)", "10:00 – 10:30", EventStatus::Upcoming, Some(8), true),
             ("02", "Sample day 2", 1400, "Demo design review", "Work (demo)", "14:00 – 14:30", EventStatus::Upcoming, Some(4), false),
             ("03", "Sample day 3", 1000, "Demo stand-up", "Work (demo)", "10:00 – 10:30", EventStatus::Upcoming, Some(8), true),
-        ].into_iter().map(|(day_key, day_label, order, title, calendar, time, status, attendees, recurring)| Event {
+        ].into_iter().filter(|(day_key, ..)| day_key.parse::<u8>().is_ok_and(|day| day <= days)).map(|(day_key, day_label, order, title, calendar, time, status, attendees, recurring)| Event {
             day_key: day_key.into(), day_label: day_label.into(), order, title: title.into(), calendar: calendar.into(), calendar_id: calendar.into(), time: time.into(), status, attendees, recurring, meeting: None,
         }).collect();
         Ok(Snapshot { events, demo: true })

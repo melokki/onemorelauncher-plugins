@@ -54,8 +54,8 @@ calendar fetch and no protocol streams. The helper is deliberately separate
 from the short-lived launcher request so that the macOS consent prompt can
 remain open if the launcher loses focus; it exits after the decision or a
 120-second wait limit. After responding, reopen Agenda. Do not repeatedly
-request permission while the prompt is pending. Denied access is recovered
-in System Settings → Privacy & Security → Calendars. Restricted access may
+request permission while the prompt is pending. Denied access offers an explicit Open System Settings action. In System Settings,
+navigate to Privacy & Security → Calendars, grant access and reopen Agenda. Restricted access may
 require administrator intervention. macOS can attribute consent to the
 responsible parent process, so the exact app name and success of the prompt
 must be verified using the installed launcher, not inferred from the old probe.
@@ -66,9 +66,8 @@ reset permissions for unrelated apps or run the plugin with sudo.
 ### Data and privacy
 
 The adapter requests full calendar authorization because read access requires
-it on macOS 14+. It never writes events. Queries load today and the next six
-local calendar days once per foreground session; subsequent searches filter
-the snapshot. Reopening refreshes it. All-day and overlapping events are
+it on macOS 14+. It never writes events. Queries load a configurable 1–30 local calendar days including today (default
+7) once per foreground session; subsequent searches filter the snapshot. Reopening refreshes it. All-day and overlapping events are
 listed once, under their first visible date. Canceled events are omitted.
 Time displays use 24-hour time; the current/past status is evaluated at fetch.
 The SDK returns at most 64 results per query and reports matching totals.
@@ -120,12 +119,30 @@ support and richer event descriptions remain future batches.
 
 Choose a calendar using the filter button or Alt+Down, then arrow keys and Enter.
 Escape cancels the chooser. The choices include All calendars and calendars
-with events in the seven-day snapshot (up to 63 individual calendars). Filtering
+with events in the configured date range (up to 63 individual calendars). Filtering
 and text search combine; changing either does not reload EventKit. Reopening
-Agenda resets the filter. Calendars with duplicate names remain distinct by
+Agenda resets the filter to the configured default (all calendars if unset). Calendars with duplicate names remain distinct by
 native calendar identifier; only local opaque option IDs leave the plugin.
 The next-event summary follows the selected calendar, independent of text search.
 Open Alt+Enter → View details to read date, time, calendar, status, attendees,
 recurrence and recognized meeting provider. Existing Join and Copy actions are
 available in the details view. Raw descriptions, attendee identities and URL
 credentials are not displayed in event details.
+
+### Preferences
+
+Open Manager → Extensions → Agenda → Settings. Save changes and reopen Agenda.
+The schedule duration includes today (1–30 days, default 7). Past and all-day
+events are shown by default; either can be hidden without additional native
+calendar requests. The next-event summary respects these visibility settings.
+The optional default calendar name is matched exactly against calendar display
+names in the snapshot; leave it blank for all calendars. If the name is absent,
+ambiguous, or outside the 63 supported individual choices, all calendars are
+shown. The session's calendar selector can override that preference, including
+explicitly selecting All calendars. Only the name you enter is saved as a host
+setting, not events, calendar identifiers or meeting links. There is no live
+calendar enumeration in Manager; choose a name shown in Agenda. Permission
+status is evaluated when Agenda opens, not inferred from host action grants.
+The denied-state action opens System Settings (not a private deep link); follow
+the on-screen instructions to the Calendars pane. No OS permission is requested
+or settings opened automatically. Restricted access remains informational.

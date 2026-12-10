@@ -1,7 +1,7 @@
 (
     id: "org.onemorelauncher.agenda",
     name: "Agenda",
-    version: "0.1.5",
+    version: "0.1.6",
     publisher: "One More Launcher",
     description: "View your calendar schedule and join meetings using read-only native calendar access.",
     protocol: 1,
@@ -16,6 +16,36 @@
             description: "View your calendar schedule.",
             mode: "schedule",
             global_shortcut: true,
+        ),
+    ],
+    settings: [
+        (
+            id: "schedule-days",
+            label: "Schedule duration (days)",
+            description: "Number of local calendar days to show, including today. Changes apply when Agenda is reopened.",
+            kind: Integer(min: 1, max: 30),
+            default: Integer(7),
+        ),
+        (
+            id: "show-past",
+            label: "Show past events",
+            description: "Include events that have already ended.",
+            kind: Boolean,
+            default: Boolean(true),
+        ),
+        (
+            id: "show-all-day",
+            label: "Show all-day events",
+            description: "Include holidays, out-of-office entries and other all-day events.",
+            kind: Boolean,
+            default: Boolean(true),
+        ),
+        (
+            id: "default-calendar",
+            label: "Default calendar name",
+            description: "Optional exact calendar name. Leave empty for all calendars. Missing or duplicate names fall back to all calendars. You can override this in Agenda.",
+            kind: Text(max_bytes: 256),
+            default: Text(""),
         ),
     ],
 )

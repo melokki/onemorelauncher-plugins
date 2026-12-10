@@ -2,11 +2,13 @@
 #[cfg(target_os = "macos")]
 mod eventkit;
 mod presentation;
+mod preferences;
 pub mod meetings;
 pub mod providers;
 
 use oml_plugin_sdk::protocol::{ErrorCode, Invocation, Outcome, Query, RequestId, ResponseMessage};
 use providers::CalendarProvider;
+use preferences::Preferences;
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,7 +61,28 @@ pub enum CalendarError {
     UnsupportedPlatform,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PermissionAction {
+    Request,
+    Settings,
+}
+
+impl PermissionAction {
+    pub fn id(self) -> &'static str {
+        match self { Self::Request => "request-access", Self::Settings => "open-settings" }
+    }
+    pub fn label(self) -> &'static str {
+        match self { Self::Request => "Allow calendar access", Self::Settings => "Open System Settings" }
+    }
+}
+
 impl CalendarError {
+    pub(crate) fn permission_action(self) -> Option<PermissionAction> {
+        if self.can_request() { Some(PermissionAction::Request) }
+        else if self == Self::Denied { Some(PermissionAction::Settings) }
+        else { None }
+    }
+
     pub fn can_request(self) -> bool {
         matches!(self, Self::NotDetermined | Self::WriteOnly)
     }
@@ -73,7 +96,7 @@ impl CalendarError {
             Self::UnsupportedVersion => "Agenda requires macOS 14 or newer for native calendar access.",
             Self::ReadFailed => "Could not read the calendar. Reopen Agenda to retry.",
             Self::DecodeFailed => "Calendar data could not be decoded (Agenda adapter). Reopen Agenda to retry.",
-            Self::TooManyEvents => "More than 4096 events in the seven-day range. Reduce the calendar data available to Agenda.",
+            Self::TooManyEvents => "More than 4096 events in the selected range. Reduce Schedule duration in Agenda preferences, then reopen.",
             Self::UnsupportedPlatform => "Calendar access is not available on this platform yet.",
         }
     }
@@ -90,42 +113,49 @@ pub(crate) fn error(code: ErrorCode, message: impl Into<String>) -> ResponseMess
 pub struct Agenda<P> {
     provider: P,
     snapshot: Option<Snapshot>,
-    permission_action: bool,
+    loaded_days: u8,
+    permission_action: Option<PermissionAction>,
     current: Option<RequestId>,
     targets: BTreeMap<String, presentation::EventActions>,
 }
 
 impl<P: CalendarProvider> Agenda<P> {
     pub fn new(provider: P) -> Self {
-        Self { provider, snapshot: None, permission_action: false, current: None, targets: BTreeMap::new() }
+        Self { provider, snapshot: None, loaded_days: 0, permission_action: None, current: None, targets: BTreeMap::new() }
     }
 
     pub fn query(&mut self, id: RequestId, query: &Query) -> ResponseMessage {
         self.current = None;
         self.targets.clear();
-        self.permission_action = false;
+        self.permission_action = None;
         if query.mode.as_deref().is_some_and(|mode| mode != "schedule")
-            || query.context.is_some() || !query.settings.is_empty()
+            || query.context.is_some()
             || query.filters.keys().any(|id| id != "calendar")
         {
-            return error(ErrorCode::InvalidRequest, "Unsupported Agenda mode, context or settings");
+            return error(ErrorCode::InvalidRequest, "Unsupported Agenda mode, context or filter");
         }
         if query.limit == 0 || query.limit > oml_plugin_sdk::protocol::MAX_RESULTS {
             return error(ErrorCode::InvalidRequest, "Invalid result limit");
         }
+        let preferences = match Preferences::from_settings(&query.settings) {
+            Ok(preferences) => preferences,
+            Err(reason) => return error(ErrorCode::InvalidRequest, reason),
+        };
         let available = self.provider.check_access().and_then(|()| {
-            if self.snapshot.is_none() {
-                let mut snapshot = self.provider.load()?;
+            if self.snapshot.is_none() || self.loaded_days != preferences.days {
+                self.snapshot = None;
+                let mut snapshot = self.provider.load(preferences.days)?;
                 snapshot.events.sort_by(|a, b| (&a.day_key, a.order).cmp(&(&b.day_key, b.order)));
                 self.snapshot = Some(snapshot);
+                self.loaded_days = preferences.days;
             }
             Ok(())
         });
         let (items, presentation, targets) = match available {
-            Ok(()) => presentation::schedule(self.snapshot.as_ref().expect("loaded snapshot"), query),
+            Ok(()) => presentation::schedule(self.snapshot.as_ref().expect("loaded snapshot"), query, &preferences),
             Err(reason) => {
                 self.snapshot = None;
-                self.permission_action = reason.can_request();
+                self.permission_action = reason.permission_action();
                 presentation::unavailable(reason)
             }
         };
@@ -143,22 +173,31 @@ impl<P: CalendarProvider> Agenda<P> {
         if self.current != Some(invocation.query_id) {
             return error(ErrorCode::StaleResult, "Event selection is no longer current");
         }
-        if invocation.result_id == "calendar-access" && invocation.action_id == "request-access" {
-            if !self.permission_action {
+        if invocation.result_id == "calendar-access" {
+            let Some(action) = self.permission_action.filter(|action| action.id() == invocation.action_id.as_str()) else {
                 return error(ErrorCode::StaleResult, "Permission action is no longer current");
-            }
+            };
             self.current = None;
-            self.permission_action = false;
+            self.permission_action = None;
             self.snapshot = None;
-            return match self.provider.request_access() {
+            // Consent can change externally while the status view is open.
+            if self.provider.check_access().err().and_then(CalendarError::permission_action) != Some(action) {
+                return error(ErrorCode::StaleResult, "Calendar authorization changed; reopen Agenda");
+            }
+            let result = match action {
+                PermissionAction::Request => self.provider.request_access(),
+                PermissionAction::Settings => self.provider.open_settings(),
+            };
+            return match result {
                 Ok(()) => ResponseMessage::Invoked { outcome: Outcome::Done },
+                Err(_) if action == PermissionAction::Settings => error(ErrorCode::Internal, "Could not open System Settings. Open Privacy & Security → Calendars manually."),
                 Err(reason) => error(ErrorCode::Internal, reason.message()),
             };
         }
         if let Err(reason) = self.provider.check_access() {
             self.current = None;
             self.targets.clear();
-            self.permission_action = false;
+            self.permission_action = None;
             self.snapshot = None;
             return error(ErrorCode::Internal, reason.message());
         }
@@ -183,7 +222,7 @@ impl<P: CalendarProvider> Agenda<P> {
         if self.current == Some(target) {
             self.current = None;
             self.targets.clear();
-            self.permission_action = false;
+            self.permission_action = None;
         }
     }
 }
@@ -203,9 +242,9 @@ mod tests {
 
     struct CountingProvider(Rc<Cell<u32>>);
     impl CalendarProvider for CountingProvider {
-        fn load(&mut self) -> Result<Snapshot, CalendarError> {
+        fn load(&mut self, days: u8) -> Result<Snapshot, CalendarError> {
             self.0.set(self.0.get() + 1);
-            DemoProvider.load()
+            DemoProvider.load(days)
         }
     }
 
@@ -230,6 +269,66 @@ mod tests {
             assert!(presentation.summary.unwrap().title.contains("Demo"));
         }
         assert_eq!(calls.get(), 1);
+    }
+
+    #[test]
+    fn range_changes_reload_snapshot_but_visibility_changes_do_not() {
+        use oml_plugin_sdk::settings::Value;
+        let calls = Rc::new(Cell::new(0));
+        let mut agenda = Agenda::new(CountingProvider(calls.clone()));
+        let mut request = query("", MAX_RESULTS);
+        request.settings.insert("schedule-days".into(), Value::Integer(1));
+        let ResponseMessage::PresentedResults { items, .. } = agenda.query(1, &request) else { panic!("expected results") };
+        assert_eq!(items.len(), 3);
+        assert_eq!(calls.get(), 1);
+        request.settings.insert("show-past".into(), Value::Boolean(false));
+        let ResponseMessage::PresentedResults { items, .. } = agenda.query(2, &request) else { panic!("expected results") };
+        assert_eq!(items.len(), 2);
+        assert_eq!(calls.get(), 1);
+        request.settings.insert("schedule-days".into(), Value::Integer(2));
+        request.settings.insert("show-all-day".into(), Value::Boolean(false));
+        let ResponseMessage::PresentedResults { items, .. } = agenda.query(3, &request) else { panic!("expected results") };
+        assert_eq!(items.len(), 4);
+        assert!(items.iter().all(|item| item.title != "Demo out of office"));
+        assert_eq!(calls.get(), 2);
+        request.settings.insert("schedule-days".into(), Value::Integer(31));
+        assert!(matches!(agenda.query(4, &request), ResponseMessage::Error { code: ErrorCode::InvalidRequest, .. }));
+        assert_eq!(calls.get(), 2);
+        assert!(matches!(agenda.invoke(&Invocation { query_id: 3, result_id: "event-2".into(), action_id: "copy-details".into() }), ResponseMessage::Error { code: ErrorCode::StaleResult, .. }));
+    }
+
+    #[test]
+    fn default_calendar_can_be_overridden_including_all() {
+        use oml_plugin_sdk::settings::Value;
+        let mut agenda = Agenda::new(DemoProvider);
+        let mut request = query("", MAX_RESULTS);
+        request.settings.insert("default-calendar".into(), Value::Text("Personal (demo)".into()));
+        let ResponseMessage::PresentedResults { items, presentation } = agenda.query(1, &request) else { panic!("expected schedule") };
+        assert_eq!(items.len(), 1);
+        assert_ne!(presentation.filters[0].selected, "all");
+        request.filters.insert("calendar".into(), "all".into());
+        let ResponseMessage::PresentedResults { items, presentation } = agenda.query(2, &request) else { panic!("expected schedule") };
+        assert_eq!(items.len(), 7);
+        assert_eq!(presentation.filters[0].selected, "all");
+        request.filters.clear();
+        request.settings.insert("show-all-day".into(), Value::Boolean(false));
+        let ResponseMessage::PresentedResults { items, presentation } = agenda.query(3, &request) else { panic!("expected empty filtered schedule") };
+        assert!(items.is_empty());
+        assert_ne!(presentation.filters[0].selected, "all");
+        request.settings.insert("default-calendar".into(), Value::Text("Missing calendar".into()));
+        let ResponseMessage::PresentedResults { items, presentation } = agenda.query(4, &request) else { panic!("expected schedule") };
+        assert_eq!(items.len(), 6);
+        assert_eq!(presentation.filters[0].selected, "all");
+    }
+
+    #[test]
+    fn ambiguous_default_calendar_falls_back_to_all() {
+        let mut snapshot = DemoProvider.load(7).unwrap();
+        for event in &mut snapshot.events { event.calendar = "Calendar".into(); }
+        let preferences = Preferences { default_calendar: "Calendar".into(), ..Preferences::default() };
+        let (items, presentation, _) = presentation::schedule(&snapshot, &query("", MAX_RESULTS), &preferences);
+        assert_eq!(items.len(), 7);
+        assert_eq!(presentation.filters[0].selected, "all");
     }
 
     #[test]
@@ -259,18 +358,18 @@ mod tests {
 
     #[test]
     fn calendar_filters_distinguish_duplicate_display_names() {
-        let mut snapshot = DemoProvider.load().unwrap();
+        let mut snapshot = DemoProvider.load(7).unwrap();
         for event in &mut snapshot.events { event.calendar = "Calendar".into(); }
-        let (_, presentation, _) = presentation::schedule(&snapshot, &query("", MAX_RESULTS));
+        let (_, presentation, _) = presentation::schedule(&snapshot, &query("", MAX_RESULTS), &Preferences::default());
         let options = &presentation.filters[0].options;
         assert_eq!(options.len(), 3);
         assert_ne!(options[1].label, options[2].label);
         let mut request = query("", MAX_RESULTS);
         request.filters.insert("calendar".into(), options[1].id.clone());
-        let (items, _, _) = presentation::schedule(&snapshot, &request);
+        let (items, _, _) = presentation::schedule(&snapshot, &request, &Preferences::default());
         assert_eq!(items.len(), 1);
         request.filters.insert("calendar".into(), "missing".into());
-        let (items, presentation, _) = presentation::schedule(&snapshot, &request);
+        let (items, presentation, _) = presentation::schedule(&snapshot, &request, &Preferences::default());
         assert_eq!(items.len(), 7);
         assert_eq!(presentation.filters[0].selected, "all");
     }
@@ -324,15 +423,20 @@ mod tests {
     struct PermissionProvider {
         state: Rc<Cell<Result<(), CalendarError>>>,
         requests: Rc<Cell<u32>>,
+        settings_opens: Rc<Cell<u32>>,
     }
     impl CalendarProvider for PermissionProvider {
         fn check_access(&self) -> Result<(), CalendarError> { self.state.get() }
-        fn load(&mut self) -> Result<Snapshot, CalendarError> {
+        fn load(&mut self, _days: u8) -> Result<Snapshot, CalendarError> {
             self.check_access()?;
             Ok(Snapshot { events: Vec::new(), demo: false })
         }
         fn request_access(&mut self) -> Result<(), CalendarError> {
             self.requests.set(self.requests.get() + 1);
+            Ok(())
+        }
+        fn open_settings(&mut self) -> Result<(), CalendarError> {
+            self.settings_opens.set(self.settings_opens.get() + 1);
             Ok(())
         }
     }
@@ -341,7 +445,7 @@ mod tests {
     fn permission_request_requires_current_explicit_action() {
         let state = Rc::new(Cell::new(Err(CalendarError::NotDetermined)));
         let requests = Rc::new(Cell::new(0));
-        let mut agenda = Agenda::new(PermissionProvider { state: state.clone(), requests: requests.clone() });
+        let mut agenda = Agenda::new(PermissionProvider { state: state.clone(), requests: requests.clone(), settings_opens: Rc::new(Cell::new(0)) });
         let ResponseMessage::PresentedResults { items, .. } = agenda.query(1, &query("", MAX_RESULTS)) else { panic!("expected status") };
         assert_eq!(items[0].id, "calendar-access");
         assert_eq!(requests.get(), 0);
@@ -357,9 +461,37 @@ mod tests {
         assert_eq!(presentation.summary.unwrap().title, "Your schedule");
         state.set(Err(CalendarError::Denied));
         let ResponseMessage::PresentedResults { items, presentation } = agenda.query(3, &query("", MAX_RESULTS)) else { panic!("expected denied") };
-        assert!(items.is_empty());
+        assert_eq!(items[0].actions[0].id, "open-settings");
         assert_eq!(presentation.summary.unwrap().subtitle.unwrap(), CalendarError::Denied.message());
         assert!(agenda.snapshot.is_none());
+    }
+
+    #[test]
+    fn denied_settings_action_is_explicit_and_checks_current_authorization() {
+        let state = Rc::new(Cell::new(Err(CalendarError::Denied)));
+        let requests = Rc::new(Cell::new(0));
+        let opens = Rc::new(Cell::new(0));
+        let mut agenda = Agenda::new(PermissionProvider { state: state.clone(), requests: requests.clone(), settings_opens: opens.clone() });
+        let ResponseMessage::PresentedResults { items, .. } = agenda.query(1, &query("", MAX_RESULTS)) else { panic!("expected denied status") };
+        assert_eq!(items[0].actions[0].id, "open-settings");
+        assert_eq!(opens.get(), 0);
+        let mut invocation = Invocation { query_id: 1, result_id: "calendar-access".into(), action_id: "request-access".into() };
+        assert!(matches!(agenda.invoke(&invocation), ResponseMessage::Error { code: ErrorCode::StaleResult, .. }));
+        invocation.action_id = "open-settings".into();
+        state.set(Ok(()));
+        assert!(matches!(agenda.invoke(&invocation), ResponseMessage::Error { code: ErrorCode::StaleResult, .. }));
+        assert_eq!(opens.get(), 0);
+        state.set(Err(CalendarError::Denied));
+        let _ = agenda.query(2, &query("", MAX_RESULTS));
+        invocation.query_id = 2;
+        assert!(matches!(agenda.invoke(&invocation), ResponseMessage::Invoked { outcome: Outcome::Done }));
+        assert_eq!(opens.get(), 1);
+        assert_eq!(requests.get(), 0);
+        assert!(matches!(agenda.invoke(&invocation), ResponseMessage::Error { code: ErrorCode::StaleResult, .. }));
+        state.set(Err(CalendarError::Restricted));
+        let ResponseMessage::PresentedResults { items, .. } = agenda.query(3, &query("", MAX_RESULTS)) else { panic!("expected restricted status") };
+        assert!(items.is_empty());
+        assert_eq!(opens.get(), 1);
     }
 
     struct MeetingProvider {
@@ -372,9 +504,9 @@ mod tests {
             if self.allowed.get() { Ok(()) } else { Err(CalendarError::Denied) }
         }
 
-        fn load(&mut self) -> Result<Snapshot, CalendarError> {
+        fn load(&mut self, days: u8) -> Result<Snapshot, CalendarError> {
             self.check_access()?;
-            let mut snapshot = DemoProvider.load()?;
+            let mut snapshot = DemoProvider.load(days)?;
             snapshot.demo = self.demo;
             for event in &mut snapshot.events[..3] {
                 event.meeting = meetings::Meeting::parse("https://teams.microsoft.com/meet/123?p=synthetic-token");
@@ -448,14 +580,15 @@ mod tests {
         assert!(list.validate(&items).is_ok());
         let (items, list, _) = presentation::unavailable(CalendarError::Denied);
         assert_eq!(list.status, Some(StatusKind::Error));
-        assert!(items.is_empty() && list.validate(&items).is_ok());
+        assert_eq!(items[0].actions[0].id, "open-settings");
+        assert!(list.validate(&items).is_ok());
         let mut agenda = Agenda::new(DemoProvider);
         let ResponseMessage::PresentedResults { items, presentation } = agenda.query(1, &query("refinement", MAX_RESULTS)) else { panic!("expected results") };
         assert!(presentation.status.is_none());
         let next = presentation.summary.unwrap().secondary.unwrap();
         assert_eq!(next.label, "In progress");
         assert!(next.value.contains("Demo technical review"));
-        assert!(items[0].preview.as_ref().unwrap().contains("12 attendees"));
+        assert!(items[0].preview.as_ref().unwrap().contains("Attendees: 12"));
     }
 
 }

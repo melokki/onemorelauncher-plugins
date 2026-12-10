@@ -7,7 +7,7 @@ use std::{ffi::{CStr, c_char, c_int}, ptr::NonNull};
 unsafe extern "C" {
     fn agenda_calendar_status() -> c_int;
     fn agenda_calendar_authorize() -> c_int;
-    fn agenda_calendar_read(status: *mut c_int) -> *mut c_char;
+    fn agenda_calendar_read(status: *mut c_int, days: c_int) -> *mut c_char;
     fn agenda_calendar_free(data: *mut c_char);
 }
 
@@ -42,11 +42,11 @@ impl Drop for NativeJson {
     }
 }
 
-pub(crate) fn load() -> Result<Snapshot, CalendarError> {
+pub(crate) fn load(days: u8) -> Result<Snapshot, CalendarError> {
     let mut code = 0;
     // SAFETY: valid writable status pointer; returned pointer is either NULL or
     // a malloc-owned NUL-terminated buffer with the native size limit enforced.
-    let raw = unsafe { agenda_calendar_read(&mut code) };
+    let raw = unsafe { agenda_calendar_read(&mut code, c_int::from(days)) };
     let json = NonNull::new(raw).map(NativeJson);
     status(code)?;
     let json = json.ok_or(CalendarError::ReadFailed)?;
