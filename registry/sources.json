@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "kind": "source-catalogue",
-  "core_revision": "6b70a79a6c101ac293bcd005ab841a417f57646b7f45ace5872f45f0c35c0e9f",
+  "core_revision": "9ebd402027bfd8a2a3c5a82a128934bf5f99ffb45bca45dbfe535854d762265b",
   "plugins": [
     {
       "id": "org.onemorelauncher.calculator",
@@ -12,7 +12,7 @@
     },
     {
       "id": "org.onemorelauncher.agenda",
-      "version": "0.1.3",
+      "version": "0.1.4",
       "protocol": 1,
       "cargo_package": "oml-plugin-agenda",
       "manifest": "plugins/agenda/plugin.ron"

@@ -392,4 +392,24 @@ mod tests {
         assert!(matches!(agenda.invoke(&Invocation { query_id: 1, result_id: "event-2".into(), action_id: "join-meeting".into() }), ResponseMessage::Error { .. }));
     }
 
+
+    #[test]
+    fn permission_screen_and_event_summary_use_generic_presentation() {
+        use oml_plugin_sdk::presentation::StatusKind;
+        let (items, list, _) = presentation::unavailable(CalendarError::NotDetermined);
+        assert_eq!(list.status, Some(StatusKind::Info));
+        assert_eq!(items.len(), 1);
+        assert!(list.validate(&items).is_ok());
+        let (items, list, _) = presentation::unavailable(CalendarError::Denied);
+        assert_eq!(list.status, Some(StatusKind::Error));
+        assert!(items.is_empty() && list.validate(&items).is_ok());
+        let mut agenda = Agenda::new(DemoProvider);
+        let ResponseMessage::PresentedResults { items, presentation } = agenda.query(1, &query("refinement", MAX_RESULTS)) else { panic!("expected results") };
+        assert!(presentation.status.is_none());
+        let next = presentation.summary.unwrap().secondary.unwrap();
+        assert_eq!(next.label, "In progress");
+        assert!(next.value.contains("Demo technical review"));
+        assert!(items[0].preview.as_ref().unwrap().contains("12 attendees"));
+    }
+
 }

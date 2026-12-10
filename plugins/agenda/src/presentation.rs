@@ -1,6 +1,6 @@
 use crate::{CalendarError, EventStatus, Snapshot};
 use oml_plugin_sdk::{
-    presentation::{Accessory, Group, Icon, ListPresentation, RowPresentation, Summary, Tone},
+    presentation::{Accessory, Group, Icon, ListPresentation, RowPresentation, StatusKind, Summary, SummaryItem, Tone},
     protocol::{Action, Query, SearchResult},
 };
 use std::collections::BTreeMap;
@@ -37,7 +37,7 @@ pub(crate) fn unavailable(reason: CalendarError) -> Schedule {
         vec![SearchResult {
             id: "calendar-access".into(),
             title: "Allow calendar access".into(),
-            subtitle: Some("After responding to the macOS prompt, reopen Agenda.".into()),
+            subtitle: None,
             preview: None,
             actions: vec![Action { id: "request-access".into(), label: "Allow calendar access".into() }],
         }]
@@ -45,10 +45,10 @@ pub(crate) fn unavailable(reason: CalendarError) -> Schedule {
     (
         items,
         ListPresentation {
-            search_placeholder: Some("Filter events...".into()),
+            status: Some(if reason.can_request() { StatusKind::Info } else { StatusKind::Error }),
             summary: Some(Summary {
-                title: "Agenda".into(),
-                subtitle: Some(reason.message().into()),
+                title: if reason.can_request() { "Calendar access required".into() } else { "Agenda".into() },
+                subtitle: Some(if reason.can_request() { "Allow calendar access in the macOS prompt, then reopen Agenda. Your events stay on this device.".into() } else { reason.message().into() }),
                 secondary: None,
             }),
             ..Default::default()
@@ -65,6 +65,9 @@ pub(crate) fn schedule(snapshot: &Snapshot, query: &Query) -> Schedule {
     let mut targets = BTreeMap::new();
     let mut previous_day = None;
     let mut matched = 0;
+    // The next timed event is independent of the current text filter.
+    let next = snapshot.events.iter().find(|event| event.status == EventStatus::Current && event.time != "All day")
+        .or_else(|| snapshot.events.iter().find(|event| event.status == EventStatus::Upcoming && event.time != "All day"));
     for (index, event) in snapshot.events.iter().enumerate() {
         if !needle.is_empty()
             && ![&event.title, &event.calendar, &event.day_label, &event.time]
@@ -137,11 +140,14 @@ pub(crate) fn schedule(snapshot: &Snapshot, query: &Query) -> Schedule {
         targets.insert(id.clone(), EventActions {
             details: format!("{demo_prefix}{title}\n{day} · {time}\n{calendar}"), meeting, joinable,
         });
+        let mut detail = format!("{day} · {time} · {calendar}");
+        if let Some(count) = event.attendees { detail.push_str(&format!(" · {count} attendees")); }
+        if event.recurring { detail.push_str(" · Recurring"); }
         items.push(SearchResult {
             id,
             title,
             subtitle: Some(calendar),
-            preview: None,
+            preview: Some(label(&detail, 512, "Event details unavailable")),
             actions,
         });
     }
@@ -156,11 +162,15 @@ pub(crate) fn schedule(snapshot: &Snapshot, query: &Query) -> Schedule {
         summary: Some(Summary {
             title: if snapshot.demo { "Agenda · Demo".into() } else { "Your schedule".into() },
             subtitle: Some(subtitle),
-            secondary: None,
+            secondary: next.map(|event| SummaryItem {
+                label: if event.status == EventStatus::Current { "In progress".into() } else { "Next up".into() },
+                value: label(&format!("{} · {} · {}", event.title, event.day_label, event.time), 512, "Upcoming event"),
+            }),
         }),
         groups,
         rows,
         filters: Vec::new(),
+        status: None,
     };
     (items, presentation, targets)
 }
