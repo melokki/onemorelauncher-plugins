@@ -57,6 +57,13 @@ pub(crate) fn unavailable(reason: CalendarError) -> Schedule {
     )
 }
 
+fn calendar_rgb(value: Option<&str>) -> Option<[u8; 3]> {
+    let hex = value?.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) { return None; }
+    let rgb = u32::from_str_radix(hex, 16).ok()?;
+    Some([(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8])
+}
+
 pub(crate) fn schedule(snapshot: &Snapshot, query: &Query, preferences: &Preferences) -> Schedule {
     let needle = query.text.trim().to_lowercase();
     let calendar_key = |event: &crate::Event| if event.calendar_id.is_empty() { event.calendar.clone() } else { event.calendar_id.clone() };
@@ -98,6 +105,8 @@ pub(crate) fn schedule(snapshot: &Snapshot, query: &Query, preferences: &Prefere
     let mut targets = BTreeMap::new();
     let mut previous_day = None;
     let mut matched = 0;
+    let mut details_on_activate = Vec::new();
+    let mut preferred: Option<(u8, String)> = None;
     // The next timed event is independent of the current text filter.
     let next = snapshot.events.iter().find(|event| visible(event) && event.status == EventStatus::Current && event.time != "All day")
         .or_else(|| snapshot.events.iter().find(|event| visible(event) && event.status == EventStatus::Upcoming && event.time != "All day"));
@@ -127,8 +136,8 @@ pub(crate) fn schedule(snapshot: &Snapshot, query: &Query, preferences: &Prefere
         if previous_day != Some(event.day_key.as_str()) {
             groups.push(Group {
                 id: format!("day-{}", groups.len()),
-                title: day.clone(),
-                subtitle: None,
+                title: day.split_once(" · ").map_or(day.as_str(), |(name, _)| name).into(),
+                subtitle: day.split_once(" · ").map(|(_, date)| date.into()),
                 result_ids: Vec::new(),
             });
             previous_day = Some(event.day_key.as_str());
@@ -148,6 +157,17 @@ pub(crate) fn schedule(snapshot: &Snapshot, query: &Query, preferences: &Prefere
         // Demo events never expose real conferencing destinations.
         let meeting = if snapshot.demo { None } else { event.meeting.clone() };
         let joinable = meeting.is_some() && event.status != EventStatus::Past;
+        if !joinable { details_on_activate.push(id.clone()); }
+        let rank = match (event.status, event.time.as_str() == "All day", joinable) {
+            (EventStatus::Current, _, true) => 0,
+            (EventStatus::Current, false, _) => 1,
+            (EventStatus::Upcoming, false, _) => 2,
+            (EventStatus::Current | EventStatus::Upcoming, true, _) => 3,
+            (EventStatus::Past, _, _) => 4,
+        };
+        if preferred.as_ref().is_none_or(|(best, _)| rank < *best || (rank == 4 && *best == 4)) {
+            preferred = Some((rank, id.clone()));
+        }
         if let Some(meeting) = &meeting {
             accessories.push(Accessory {
                 icon: Some(Icon::Video),
@@ -158,6 +178,7 @@ pub(crate) fn schedule(snapshot: &Snapshot, query: &Query, preferences: &Prefere
         rows.push(RowPresentation {
             result_id: id.clone(),
             leading_icon: Some(icon),
+            marker_rgb: calendar_rgb(event.calendar_color.as_deref()),
             leading_text: Some(time.clone()),
             tone,
             accessories,
@@ -183,7 +204,7 @@ pub(crate) fn schedule(snapshot: &Snapshot, query: &Query, preferences: &Prefere
         items.push(SearchResult {
             id,
             title,
-            subtitle: Some(calendar),
+            subtitle: None,
             preview: Some(detail),
             actions,
         });
@@ -191,7 +212,7 @@ pub(crate) fn schedule(snapshot: &Snapshot, query: &Query, preferences: &Prefere
     let counts = if matched == 0 {
         if needle.is_empty() { "No events in this schedule".into() } else { "No matching events".into() }
     } else {
-        format!("Showing {} of {matched} matching events", items.len())
+        if items.len() == matched { format!("{matched} events") } else { format!("Showing {} of {matched} events", items.len()) }
     };
     let subtitle = if snapshot.demo { format!("Fictional data · {counts}") } else { counts };
     let presentation = ListPresentation {
@@ -201,13 +222,16 @@ pub(crate) fn schedule(snapshot: &Snapshot, query: &Query, preferences: &Prefere
             subtitle: Some(subtitle),
             secondary: next.map(|event| SummaryItem {
                 label: if event.status == EventStatus::Current { "In progress".into() } else { "Next up".into() },
-                value: label(&format!("{} · {} · {}", event.title, event.day_label, event.time), 512, "Upcoming event"),
+                value: label(&event.title, 512, "Upcoming event"),
+                detail: Some(label(&format!("{} · {}", event.day_label.split_once(" · ").map_or(event.day_label.as_str(), |(name, _)| name), event.time), 128, "Time unavailable")),
             }),
         }),
         groups,
         rows,
         filters,
         status: None,
+        preferred_result: preferred.map(|(_, id)| id),
+        details_on_activate,
     };
     (items, presentation, targets)
 }
@@ -215,6 +239,15 @@ pub(crate) fn schedule(snapshot: &Snapshot, query: &Query, preferences: &Prefere
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn calendar_colours_are_optional_and_bounded() {
+        assert_eq!(calendar_rgb(Some("#ff8000")), Some([255, 128, 0]));
+        assert_eq!(calendar_rgb(Some("#7fA8D5")), Some([127, 168, 213]));
+        for invalid in [None, Some(""), Some("red"), Some("#fff"), Some("#gg0000"), Some("#11223344")] {
+            assert_eq!(calendar_rgb(invalid), None);
+        }
+    }
 
     #[test]
     fn labels_are_bounded_on_unicode_boundaries_and_control_free() {

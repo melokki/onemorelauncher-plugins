@@ -17,7 +17,12 @@ int main(void) {
                 return 1;
             }
         }
-        puts("EventKit recurrence JSON regression test passed.");
+        NSColor *sample = [NSColor colorWithSRGBRed:1 green:0.5 blue:0 alpha:1];
+        if (![calendar_color(sample) isEqual:@"#ff8000"] || calendar_color(nil) != [NSNull null]) {
+            fputs("Calendar colour must be bounded sRGB or null.\n", stderr);
+            return 1;
+        }
+        puts("EventKit recurrence and colour JSON regression tests passed.");
         return 0;
     }
 }

@@ -9,7 +9,7 @@ int main(void) {
     s.tomorrow = g_date_time_add_days(s.today, 1);
     s.end = g_date_time_add_days(s.today, 7);
     s.now = g_date_time_add_hours(s.today, 8);
-    s.calendar = "Synthetic"; s.calendar_id = "test-id";
+    s.calendar = "Synthetic"; s.calendar_id = "test-id"; s.calendar_color = "#ff8000";
     ICalComponent *comp = i_cal_component_new_from_string(
         "BEGIN:VEVENT\r\nUID:test\r\nDTSTART:20261210T090000Z\r\nDTEND:20261210T100000Z\r\n"
         "SUMMARY:Test\r\nRRULE:FREQ=DAILY;COUNT=2\r\nATTENDEE:mailto:example@example.invalid\r\n"
@@ -34,6 +34,7 @@ int main(void) {
     JsonObject *first = json_array_get_object_element(rows, 0);
     JsonObject *second = json_array_get_object_element(rows, 1);
     g_assert_cmpstr(json_object_get_string_member(first, "time"), ==, "11:00 – 12:00");
+    g_assert_cmpstr(json_object_get_string_member(first, "calendar_color"), ==, "#ff8000");
     g_assert_true(json_object_get_boolean_member(first, "recurring"));
     g_assert_cmpuint(json_node_get_value_type(json_object_get_member(first, "recurring")), ==, G_TYPE_BOOLEAN);
     g_assert_cmpint(json_object_get_int_member(first, "attendees"), ==, 1);

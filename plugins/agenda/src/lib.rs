@@ -35,6 +35,8 @@ pub struct Event {
     pub calendar: String,
     #[cfg_attr(any(target_os = "macos", agenda_eds), serde(default))]
     pub calendar_id: String,
+    #[cfg_attr(any(target_os = "macos", agenda_eds), serde(default))]
+    pub calendar_color: Option<String>,
     pub time: String,
     pub status: EventStatus,
     pub attendees: Option<u32>,
@@ -533,9 +535,25 @@ mod tests {
         assert_eq!(items[1].actions[0].id, "join-meeting");
         assert_eq!(items[2].actions[0].id, "join-meeting");
         assert_eq!(items[3].actions.len(), 1);
+        assert_eq!(presentation.preferred_result.as_deref(), Some(items[1].id.as_str()));
+        assert!(presentation.details_on_activate.contains(&items[0].id));
+        assert!(!presentation.details_on_activate.contains(&items[1].id));
+        assert!(presentation.details_on_activate.contains(&items[3].id));
         assert!(presentation.rows[1].accessories.iter().any(|a| a.text.as_deref() == Some("Teams")));
         assert!(presentation.validate(&items).is_ok());
         assert!(!format!("{items:?} {presentation:?}").contains("synthetic-token"));
+    }
+
+    #[test]
+    fn preferred_result_is_scoped_to_visible_matches() {
+        let mut agenda = Agenda::new(MeetingProvider { demo: false, allowed: Rc::new(Cell::new(true)) });
+        let ResponseMessage::PresentedResults { items, presentation } = agenda.query(1, &query("Demo stand-up", MAX_RESULTS)) else { panic!("expected results") };
+        assert_eq!(presentation.preferred_result.as_deref(), Some(items[1].id.as_str()));
+        let ResponseMessage::PresentedResults { items, presentation } = agenda.query(2, &query("no matching event", MAX_RESULTS)) else { panic!("expected results") };
+        assert!(items.is_empty() && presentation.preferred_result.is_none() && presentation.details_on_activate.is_empty());
+        let ResponseMessage::PresentedResults { items, presentation } = agenda.query(3, &query("Demo out of office", MAX_RESULTS)) else { panic!("expected results") };
+        assert_eq!(presentation.preferred_result.as_deref(), Some(items[0].id.as_str()));
+        assert_eq!(presentation.details_on_activate, vec![items[0].id.clone()]);
     }
 
     #[test]
@@ -596,7 +614,10 @@ mod tests {
         assert!(presentation.status.is_none());
         let next = presentation.summary.unwrap().secondary.unwrap();
         assert_eq!(next.label, "In progress");
-        assert!(next.value.contains("Demo technical review"));
+        assert_eq!(next.value, "Demo technical review");
+        assert!(next.detail.as_deref().unwrap().contains("11:00"));
+        assert!(items[0].subtitle.is_none());
+        assert!(items[0].preview.as_ref().unwrap().contains("Work (demo)"));
         assert!(items[0].preview.as_ref().unwrap().contains("Attendees: 12"));
     }
 

@@ -46,6 +46,7 @@ fn main() {
     println!("cargo:rustc-link-lib=static=agenda_eventkit");
     println!("cargo:rustc-link-lib=framework=Foundation");
     println!("cargo:rustc-link-lib=framework=EventKit");
+    println!("cargo:rustc-link-lib=framework=AppKit");
     println!("cargo:rustc-link-lib=objc");
     // Pass linker arguments separately to preserve paths containing spaces.
     for arg in ["-sectcreate", "__TEXT", "__info_plist"] {

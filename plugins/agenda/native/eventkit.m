@@ -1,6 +1,8 @@
 // The only native boundary: never write calendar data, never log event data.
 #import <Foundation/Foundation.h>
 #import <EventKit/EventKit.h>
+#import <AppKit/AppKit.h>
+#include <math.h>
 #import <dispatch/dispatch.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -90,6 +92,17 @@ static NSNumber *recurrence_flag(NSUInteger rule_count) {
 
 // Return a malloc-owned, NUL-terminated UTF-8 JSON array, or NULL on error.
 // This function never requests permission; it is called only from a query.
+static id calendar_color(NSColor *color) {
+    NSColor *rgb = [color colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
+    if (!rgb) return [NSNull null];
+    CGFloat r = rgb.redComponent, g = rgb.greenComponent, b = rgb.blueComponent;
+    if (!isfinite(r) || !isfinite(g) || !isfinite(b)) return [NSNull null];
+    return [NSString stringWithFormat:@"#%02x%02x%02x",
+            (unsigned)round(fmax(0, fmin(1, r)) * 255),
+            (unsigned)round(fmax(0, fmin(1, g)) * 255),
+            (unsigned)round(fmax(0, fmin(1, b)) * 255)];
+}
+
 char *agenda_calendar_read(int *status, int days) {
     @autoreleasepool {
         *status = agenda_calendar_status();
@@ -172,7 +185,7 @@ char *agenda_calendar_read(int *status, int days) {
                 [rows addObject:@{
                     @"day_key": [key stringFromDate:visible], @"day_label": dateLabel,
                     @"order": @(event.isAllDay ? INT64_MIN : (int64_t)a.timeIntervalSince1970),
-                    @"title": title, @"calendar": name, @"calendar_id": calendarID, @"time": timeLabel,
+                    @"title": title, @"calendar": name, @"calendar_id": calendarID, @"calendar_color": calendar_color(event.calendar.color), @"time": timeLabel,
                     @"status": state, @"attendees": attendees, @"recurring": recurrence_flag(event.recurrenceRules.count),
                     @"meeting_candidates": candidates
                 }];

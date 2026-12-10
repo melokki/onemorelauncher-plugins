@@ -91,7 +91,7 @@ impl CalendarProvider for DemoProvider {
             ("02", "Sample day 2", 1400, "Demo design review", "Work (demo)", "14:00 – 14:30", EventStatus::Upcoming, Some(4), false),
             ("03", "Sample day 3", 1000, "Demo stand-up", "Work (demo)", "10:00 – 10:30", EventStatus::Upcoming, Some(8), true),
         ].into_iter().filter(|(day_key, ..)| day_key.parse::<u8>().is_ok_and(|day| day <= days)).map(|(day_key, day_label, order, title, calendar, time, status, attendees, recurring)| Event {
-            day_key: day_key.into(), day_label: day_label.into(), order, title: title.into(), calendar: calendar.into(), calendar_id: calendar.into(), time: time.into(), status, attendees, recurring, meeting: None,
+            day_key: day_key.into(), day_label: day_label.into(), order, title: title.into(), calendar: calendar.into(), calendar_id: calendar.into(), calendar_color: Some(if calendar.starts_with("Work") { "#e69155" } else { "#7fa8d5" }.into()), time: time.into(), status, attendees, recurring, meeting: None,
         }).collect();
         Ok(Snapshot { events, demo: true })
     }

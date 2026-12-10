@@ -187,3 +187,30 @@ bounded query to detect read failures, but errors during later expansion
 cannot always be distinguished from an empty/partial schedule. On Linux,
 calendar access changes are reflected on reopening, not immediately in an
 existing snapshot. No automatic account authentication flow is implemented.
+
+### Foreground interaction
+
+This development build requires the SDK's Batch 13A interaction hints. Enter joins
+an upcoming/current online meeting or opens the selected event's metadata for
+ordinary and completed events. Copy actions remain in the action menu and
+metadata view; copying refreshes the action lease without replacing the
+schedule. The default highlight prefers a current online meeting, then a
+current timed event, an upcoming timed event, an active/upcoming all-day event,
+or the last completed event in the returned list. The host does not execute
+an action merely by highlighting a result. Ranking uses the existing snapshot
+and only includes returned matches. No changes to calendar permissions,
+provider artwork or data retrieval are required.
+
+### Compact schedule (development batch 13B)
+
+Calendar colours are used only for the status marker. EventKit converts the
+native colour to sRGB; EDS supplies its configured colour when it is a
+`#RRGGBB` value. Unavailable or unsupported colours fall back to the launcher
+theme. Calendar names remain in the selector, event details and clipboard
+output rather than being repeated on every row. The next event's date/time
+has its own summary line. Branded meeting artwork is not included.
+
+This change requires the launcher SDK with `SummaryItem.detail` and
+`RowPresentation.marker_rgb`. During development, Agenda remains at 0.1.7;
+use a locally staged package to test same-version changes. Publish the final
+version only after the remaining refinement batches are complete.

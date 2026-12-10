@@ -14,7 +14,7 @@ typedef struct {
     JsonBuilder *json;
     GRegex *links;
     GDateTime *today, *tomorrow, *end, *now;
-    const gchar *calendar, *calendar_id;
+    const gchar *calendar, *calendar_id, *calendar_color;
     guint count;
     gsize candidate_bytes, metadata_bytes;
     int status;
@@ -100,6 +100,9 @@ static gboolean instance(ICalComponent *comp, ICalTime *start, ICalTime *end,
     json_builder_set_member_name(j, "order"); json_builder_add_int_value(j, all_day ? G_MININT64 : g_date_time_to_unix(a));
     string_field(j, "title", title); string_field(j, "calendar", s->calendar);
     string_field(j, "calendar_id", s->calendar_id); string_field(j, "time", time_label);
+    json_builder_set_member_name(j, "calendar_color");
+    if (s->calendar_color && strlen(s->calendar_color) == 7) json_builder_add_string_value(j, s->calendar_color);
+    else json_builder_add_null_value(j);
     string_field(j, "status", g_date_time_compare(b, s->now) <= 0 ? "past" : g_date_time_compare(a, s->now) > 0 ? "upcoming" : "current");
     json_builder_set_member_name(j, "attendees");
     gint attendees = i_cal_component_count_properties(comp, I_CAL_ATTENDEE_PROPERTY);
@@ -146,6 +149,8 @@ char *agenda_eds_read(int *status, int days) {
         ESource *source = p->data;
         s.calendar = e_source_get_display_name(source); s.calendar_id = e_source_get_uid(source);
         if (!s.calendar || !s.calendar_id) { s.status = FAILED; break; }
+        g_autofree gchar *color = e_source_selectable_dup_color(E_SOURCE_SELECTABLE(e_source_get_extension(source, E_SOURCE_EXTENSION_CALENDAR)));
+        s.calendar_color = color;
         EClient *client = e_cal_client_connect_sync(source, E_CAL_CLIENT_SOURCE_TYPE_EVENTS, (guint32)-1, NULL, &error);
         if (!client) { s.status = FAILED; break; }
         /* Match local timezone for floating times where libical knows the zone. */

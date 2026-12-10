@@ -43,6 +43,13 @@ jobs:
             plugins/agenda/native/eds_test.c -o /tmp/agenda-eds-test \
             $(pkg-config --cflags --libs libecal-2.0 libedataserver-1.2 json-glib-1.0)
           TZ=Europe/Bucharest /tmp/agenda-eds-test
+      - name: Test native macOS calendar JSON
+        if: runner.os == 'macOS'
+        working-directory: one-more-launcher-plugins
+        run: |
+          xcrun --sdk macosx clang -fobjc-arc -fblocks -Wall -Wextra \
+            plugins/agenda/native/test_eventkit_json.m -framework Foundation -framework EventKit -framework AppKit -o /tmp/agenda-eventkit-test
+          /tmp/agenda-eventkit-test
       - name: Format, check, test and build
         working-directory: one-more-launcher-plugins
         run: |
