@@ -11,25 +11,21 @@ jobs:
       matrix:
         os: [macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
-    env:
-      OML_CORE_REPOSITORY: ${{ vars.OML_CORE_REPOSITORY }}
-      OML_CORE_REF: ${{ vars.OML_CORE_REF }}
     steps:
-      - name: Require pinned core source
-        shell: bash
-        run: |
-          if [[ -z "$OML_CORE_REPOSITORY" || ! "$OML_CORE_REF" =~ ^[0-9a-f]{40}$ ]]; then
-            echo 'Set OML_CORE_REPOSITORY (owner/repo) and OML_CORE_REF (full commit SHA) in repository Actions variables.' >&2
-            exit 1
-          fi
       - uses: actions/checkout@v4
         with:
           path: one-more-launcher-plugins
-      - uses: actions/checkout@v4
-        with:
-          repository: ${{ vars.OML_CORE_REPOSITORY }}
-          ref: ${{ vars.OML_CORE_REF }}
-          path: one-more-launcher
+      - name: Fetch the pinned core SDK
+        shell: bash
+        run: |
+          revision=$(jq -er '.core_revision' one-more-launcher-plugins/registry/sources.json)
+          if [[ ! "$revision" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+            echo 'Registry must pin a full Git commit ID.' >&2
+            exit 1
+          fi
+          git clone --no-checkout --no-tags --single-branch --branch main https://github.com/melokki/onemorelauncher.git one-more-launcher
+          git -C one-more-launcher checkout --detach "$revision"
+          test "$(git -C one-more-launcher rev-parse HEAD)" = "$revision"
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
