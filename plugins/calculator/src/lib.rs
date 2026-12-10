@@ -35,6 +35,9 @@ impl Options {
         let mut options = Self::default();
         for (key, value) in values {
             match (key.as_str(), value) {
+                // The host consumes this preference for query routing. It does
+                // not change the arithmetic or explicit query behaviour.
+                ("automatic", Value::Boolean(_)) => {},
                 ("precision", Value::Integer(n)) if (1..=15).contains(n) => {
                     options.precision = *n as usize;
                 }
@@ -230,6 +233,10 @@ mod tests {
         assert_eq!(evaluate("-0.00001", Options { format: Format::Decimal, ..options }).unwrap(), "0");
         assert!(Options::from_settings(&Values::from([("precision".into(), Value::Integer(16))])).is_err());
         assert!(Options::from_settings(&Values::from([("unknown".into(), Value::Boolean(true))])).is_err());
+        for automatic in [true, false] {
+            let options = Options::from_settings(&Values::from([("automatic".into(), Value::Boolean(automatic))])).unwrap();
+            assert_eq!(evaluate("2+2", options).unwrap(), "4");
+        }
     }
 
     #[test]

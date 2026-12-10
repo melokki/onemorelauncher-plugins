@@ -13,10 +13,14 @@ reviewing its capabilities. No terminal, Just or separate SDK checkout is
 required for Marketplace installation. Git, Rust/Cargo and a working native
 linker are required. No GitHub releases or prebuilt packages are used.
 
-Open the launcher and type `@org.onemorelauncher.calculator 128*32`. Enter copies
-4096; Alt+Enter shows the other actions. Manager → Extensions → Installed
-provides Calculator's settings. Short prefixes and automatic math detection are
-separate work.
+With Batch 19 and Calculator 0.1.1, open the launcher and type `128*32` or
+`calc 128*32`. Enter copies 4096 and dismisses the launcher; Alt+Enter shows the
+other actions. The explicit `@org.onemorelauncher.calculator 128*32` form still
+works with Batch 18. Manager → Extensions → Installed provides Calculator's
+settings, including automatic math detection (enabled by default). Changes to
+activation preferences take effect on reopening the launcher. If 0.1.0 is
+already installed, disable and uninstall it first; settings are retained.
+Refresh Discover, install 0.1.1 and enable it.
 
 ## Local development
 
@@ -46,7 +50,7 @@ and will reject a missing or outdated lockfile. The staged package can also be
 installed manually from Manager → Extensions → Installation. Never overwrite an
 approved executable outside the installer.
 
-## Calculator 0.1.0
+## Calculator 0.1.1
 
 ### Expression support
 

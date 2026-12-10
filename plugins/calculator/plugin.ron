@@ -1,15 +1,22 @@
 (
     id: "org.onemorelauncher.calculator",
     name: "Calculator",
-    version: "0.1.0",
+    version: "0.1.1",
     publisher: "One More Launcher",
     description: "Evaluate arithmetic and scientific expressions locally.",
     protocol: 1,
     executable: "oml-plugin-calculator",
     lifecycle: OnDemand,
     capabilities: [ClipboardWrite],
-    activation: [Explicit],
+    activation: [Explicit, Prefix("calc"), MathExpression],
     settings: [
+        (
+            id: "automatic",
+            label: "Automatic math detection",
+            description: "Recognize arithmetic expressions without typing calc. Changes apply when the launcher is reopened.",
+            kind: Boolean,
+            default: Boolean(true),
+        ),
         (
             id: "precision",
             label: "Decimal precision",
