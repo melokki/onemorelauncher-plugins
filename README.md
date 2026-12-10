@@ -13,14 +13,12 @@ reviewing its capabilities. No terminal, Just or separate SDK checkout is
 required for Marketplace installation. Git, Rust/Cargo and a working native
 linker are required. No GitHub releases or prebuilt packages are used.
 
-With Batch 19 and Calculator 0.1.1, open the launcher and type `128*32` or
+With Batch 19 and Calculator 0.1.2, open the launcher and type `128*32` or
 `calc 128*32`. Enter copies 4096 and dismisses the launcher; Alt+Enter shows the
 other actions. The explicit `@org.onemorelauncher.calculator 128*32` form still
 works with Batch 18. Manager → Extensions → Installed provides Calculator's
 settings, including automatic math detection (enabled by default). Changes to
-activation preferences take effect on reopening the launcher. If 0.1.0 is
-already installed, disable and uninstall it first; settings are retained.
-Refresh Discover, install 0.1.1 and enable it.
+activation preferences take effect on reopening the launcher. Use the Update action in Extensions to upgrade an installed Calculator; preferences are retained.
 
 ## Local development
 
@@ -50,7 +48,7 @@ and will reject a missing or outdated lockfile. The staged package can also be
 installed manually from Manager → Extensions → Installation. Never overwrite an
 approved executable outside the installer.
 
-## Calculator 0.1.1
+## Calculator 0.1.2
 
 ### Expression support
 
@@ -75,3 +73,11 @@ and run CI before pushing. Source builds execute trusted native build scripts
 and procedural macros; this is not a sandbox or signed distribution system.
 Binary releases, automatic source updates, custom registries and rollback are
 future work. There are no bundled plugins.
+
+Calculator 0.1.2 includes plugin-owned artwork. Edit
+`plugins/calculator/icon.svg` (the canonical vector source), then run
+`just render-calculator-icon` with Inkscape installed to regenerate `icon.png`.
+Commit both files. The Manager reads the committed PNG from the catalogue and
+installed package, with a generic fallback for missing artwork. Inkscape is an
+optional artwork-authoring tool; neither Marketplace installation nor ordinary
+Cargo builds require it. Keep the PNG at 128 × 128 pixels and below 32 KiB.

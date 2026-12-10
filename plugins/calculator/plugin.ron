@@ -1,7 +1,7 @@
 (
     id: "org.onemorelauncher.calculator",
     name: "Calculator",
-    version: "0.1.1",
+    version: "0.1.2",
     publisher: "One More Launcher",
     description: "Evaluate arithmetic and scientific expressions locally.",
     protocol: 1,
