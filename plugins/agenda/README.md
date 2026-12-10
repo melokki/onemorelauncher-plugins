@@ -7,7 +7,18 @@ macOS 14 or newer through EventKit. Other systems display an unsupported state.
 It never falls back to demo data. Recognized Teams, Meet, Zoom and Webex links
 are available as explicit event actions.
 
-### Build and install
+### Install from Marketplace
+
+In Manager → Extensions → Discover, refresh the official catalogue and select
+Agenda → Review & install → Build & install disabled. Enable Agenda after
+reviewing its capabilities. The source build requires Git, Rust/Cargo and Xcode
+Command Line Tools with a macOS 14+ SDK. Calendar access is currently supported
+on macOS 14 or newer only; Linux builds report an unsupported state. The current
+catalogue schema does not hide unsupported platforms. Existing local installs
+of the same version do not need reinstalling to appear as official catalogue
+members. Marketplace updates require a newer version.
+
+### Build and install locally
 
 Agenda requires the core SDK changes through Batch 6. Keep the actual published
 core revision in `registry/sources.json` and the matching sibling checkout.
@@ -78,9 +89,9 @@ seven clearly labelled fictional events. Demo tests use an injected provider;
 macOS native runtime tests only perform the handshake, not access personal
 calendars. Do not install the demo over a normal build of the same version;
 use Manager to uninstall/reinstall if switching between those builds.
-Agenda is not listed in the official catalogue until real installation and
-permission behavior are validated. Linux support and full event details remain
-future batches.
+Agenda is listed in the official source catalogue. Native installation and
+permission behavior still require validation on the installed launcher. Linux
+support and full event details remain future batches.
 
 ### Meeting actions
 

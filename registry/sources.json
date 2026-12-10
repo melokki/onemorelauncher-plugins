@@ -9,6 +9,13 @@
       "protocol": 1,
       "cargo_package": "oml-plugin-calculator",
       "manifest": "plugins/calculator/plugin.ron"
+    },
+    {
+      "id": "org.onemorelauncher.agenda",
+      "version": "0.1.2",
+      "protocol": 1,
+      "cargo_package": "oml-plugin-agenda",
+      "manifest": "plugins/agenda/plugin.ron"
     }
   ]
 }
