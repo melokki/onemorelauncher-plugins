@@ -166,8 +166,8 @@ account/calendar through EDS; an account in a browser alone is not sufficient.
 Test with a local calendar first. No additional launcher SDK pin change is
 required. The build detects EDS (libecal 3.34+, GLib 2.68+) using pkg-config;
 without the libraries, Agenda builds a status-only Linux fallback. If that
-fallback was installed, uninstall/reinstall via Manager after installing the
-libraries (same-version updates may be refused). Normal native builds link
+fallback was installed, stage a native build and use Manager’s explicit local
+replacement action after installing the libraries (requires the updated launcher). Normal native builds link
 the distribution's EDS libraries. No cross-compilation is attempted.
 
 For developers, enforce the native adapter build with:
@@ -218,3 +218,37 @@ version only after the remaining refinement batches are complete.
 ### Extension information (development)
 
 In Manager, use **Refresh** under Extension information to check calendar access and load default-calendar choices. This explicitly starts an enabled plugin for a bounded read-only settings query, with no permission prompt or meeting action. Choices list native calendars (including calendars without events); they store the native identifier (`id:` prefix), with existing exact-name preferences still supported. The native settings probe enumerates calendars without retrieving events. The selector is bounded to 63 individual calendars. The permission status describes the Manager-side query, which may have different macOS authorization attribution than the launcher. Reopen Agenda to apply saved changes. Event details contain structured metadata, never raw invitation notes or meeting credentials.
+
+
+### Development replacement and exact-SDK preflight (13D)
+
+Keep Agenda at 0.1.7 during the refinement cycle. Build with `just stage-agenda`,
+then inspect the staged directory in Manager → Extensions → Install local
+package. Choose **Replace local build (disabled)** if the same version is
+already installed. Settings and shortcuts are retained, the previous package
+is retained for rollback, and the new executable must be enabled explicitly.
+Marketplace updates still require a newer version. A same-version rollback also
+requires re-enabling. Do not copy binaries directly over an installed package.
+
+Before publishing, stage the intended Marketplace changes (including the
+correct `registry/sources.json` core revision) and run `just check-marketplace`.
+The recipe exports the Git index to a temporary directory, clones the public
+launcher main branch, checks out the exact pinned revision, checks ancestry,
+and runs the workspace tests, lint and release build plus demo tests. It does
+not change the sibling checkout or update the pin. Requires network access,
+Git, jq, Cargo/Clippy and the native Linux build prerequisites on Linux.
+
+### Native performance acceptance
+
+Use a launcher development build and its Performance Lab. Restart the launcher
+before opening Agenda so the first reply belongs to Agenda. Record the first
+and latest plugin timings after filtering, including the PID and whether the
+session was reused. The first query should report a new process; subsequent
+edits should report the same PID and a reused session. Repeat after dismissing
+and reopening. Timings are reply delivery, not first paint. Check process RSS
+with `ps -p PID -o pid=,rss=,comm=` while the schedule is open (replace PID with
+the measured process ID). Dismiss the schedule and check that the process is
+no longer present; a PID may be reused by the OS, so also check the command.
+Compare multiple observations on the same host rather than claiming a fixed
+latency target from the standalone EventKit proof of concept. Never include
+calendar titles or meeting links in diagnostic reports.

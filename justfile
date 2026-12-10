@@ -51,3 +51,29 @@ test-agenda-demo:
 
 render-agenda-icon:
     inkscape plugins/agenda/icon.svg --export-type=png --export-filename=plugins/agenda/icon.png --export-width=128 --export-height=128
+
+# Build exactly the staged Marketplace source against its published SDK pin.
+# Stage intended changes first; never change the sibling launcher checkout.
+check-marketplace:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    git diff --quiet || { echo 'Stage tracked changes before checking the Marketplace.' >&2; exit 1; }
+    temp=$(mktemp -d "${TMPDIR:-/tmp}/oml-marketplace-check.XXXXXX")
+    trap 'rm -rf -- "$temp"' EXIT
+    mkdir "$temp/one-more-launcher-plugins"
+    git checkout-index --all --prefix="$temp/one-more-launcher-plugins/"
+    cd "$temp/one-more-launcher-plugins"
+    revision=$(jq -er '.core_revision' registry/sources.json)
+    [[ "$revision" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || { echo 'Registry must pin a full Git commit ID.' >&2; exit 1; }
+    git clone --no-checkout --no-tags --single-branch --branch main https://github.com/melokki/onemorelauncher.git ../one-more-launcher
+    git -C ../one-more-launcher checkout --detach "$revision"
+    test "$(git -C ../one-more-launcher rev-parse HEAD)" = "$revision"
+    git -C ../one-more-launcher merge-base --is-ancestor "$revision" origin/main
+    echo "Validating staged Marketplace against SDK $revision"
+    if [[ $(uname -s) == Linux ]]; then export AGENDA_REQUIRE_EDS=1; fi
+    cargo check --workspace --all-targets --locked
+    cargo test --workspace --locked
+    cargo clippy --workspace --all-targets --locked -- -D warnings
+    cargo build --release --workspace --locked
+    cargo test --locked -p oml-plugin-agenda --features demo-calendar
+    cargo clippy --locked -p oml-plugin-agenda --all-targets --features demo-calendar -- -D warnings

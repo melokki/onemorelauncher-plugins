@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 jobs:
-  calculator:
+  plugins:
     strategy:
       fail-fast: false
       matrix:
@@ -26,6 +26,7 @@ jobs:
           git clone --no-checkout --no-tags --single-branch --branch main https://github.com/melokki/onemorelauncher.git one-more-launcher
           git -C one-more-launcher checkout --detach "$revision"
           test "$(git -C one-more-launcher rev-parse HEAD)" = "$revision"
+          git -C one-more-launcher merge-base --is-ancestor "$revision" origin/main
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -57,7 +58,6 @@ jobs:
           cargo check --workspace --all-targets --locked
           cargo test --workspace --locked
           cargo clippy --workspace --all-targets --locked -- -D warnings
-          cargo build --release --locked -p oml-plugin-calculator
-          cargo build --release --locked -p oml-plugin-agenda
+          cargo build --release --workspace --locked
           cargo test --locked -p oml-plugin-agenda --features demo-calendar
           cargo clippy --locked -p oml-plugin-agenda --all-targets --features demo-calendar -- -D warnings

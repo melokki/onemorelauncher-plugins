@@ -94,7 +94,7 @@ fn copy_requires_host_permission() {
 #[test]
 fn native_handshake_does_not_read_calendar_or_request_permission() {
     let fixture = Fixture::new();
-    let mut session = fixture.start(vec![Capability::ClipboardWrite, Capability::OpenUrl]);
+    let session = fixture.start(vec![Capability::ClipboardWrite, Capability::OpenUrl]);
     session.shutdown().unwrap();
 }
 
