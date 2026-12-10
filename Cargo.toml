@@ -1,0 +1,21 @@
+[workspace]
+members = ["plugins/calculator"]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+# Local development against the exact host checkout. Replace with a pinned
+# Git dependency once the SDK has an independent, published version.
+oml-plugin-sdk = { path = "../one-more-launcher/crates/plugin-sdk", version = "0.1.0" }
+oml-plugin-runtime = { path = "../one-more-launcher/crates/plugin-runtime" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

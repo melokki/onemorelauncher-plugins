@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "kind": "development-source-catalogue",
+  "plugins": [
+    {
+      "id": "org.onemorelauncher.calculator",
+      "version": "0.1.0",
+      "protocol": 1,
+      "cargo_package": "oml-plugin-calculator",
+      "manifest": "plugins/calculator/plugin.ron"
+    }
+  ]
+}

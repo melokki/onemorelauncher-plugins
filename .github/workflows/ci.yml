@@ -1,0 +1,43 @@
+name: Plugin CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  calculator:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      OML_CORE_REPOSITORY: ${{ vars.OML_CORE_REPOSITORY }}
+      OML_CORE_REF: ${{ vars.OML_CORE_REF }}
+    steps:
+      - name: Require pinned core source
+        shell: bash
+        run: |
+          if [[ -z "$OML_CORE_REPOSITORY" || ! "$OML_CORE_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo 'Set OML_CORE_REPOSITORY (owner/repo) and OML_CORE_REF (full commit SHA) in repository Actions variables.' >&2
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          path: one-more-launcher-plugins
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.OML_CORE_REPOSITORY }}
+          ref: ${{ vars.OML_CORE_REF }}
+          path: one-more-launcher
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Format, check, test and build
+        working-directory: one-more-launcher-plugins
+        run: |
+          cargo fmt -p oml-plugin-calculator -- --check
+          cargo check --workspace --all-targets --locked
+          cargo test --workspace --locked
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo build --release --locked -p oml-plugin-calculator

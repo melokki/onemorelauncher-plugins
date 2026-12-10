@@ -1,0 +1,35 @@
+(
+    id: "org.onemorelauncher.calculator",
+    name: "Calculator",
+    version: "0.1.0",
+    publisher: "One More Launcher",
+    description: "Evaluate arithmetic and scientific expressions locally.",
+    protocol: 1,
+    executable: "oml-plugin-calculator",
+    lifecycle: OnDemand,
+    capabilities: [ClipboardWrite],
+    activation: [Explicit],
+    settings: [
+        (
+            id: "precision",
+            label: "Decimal precision",
+            description: "Maximum fractional digits in the displayed result.",
+            kind: Integer(min: 1, max: 15),
+            default: Integer(8),
+        ),
+        (
+            id: "angle",
+            label: "Angle units",
+            description: "Units for trigonometric functions.",
+            kind: Select(options: ["degrees", "radians"]),
+            default: Text("degrees"),
+        ),
+        (
+            id: "format",
+            label: "Result format",
+            description: "Automatically choose notation or always use decimal or scientific notation.",
+            kind: Select(options: ["automatic", "decimal", "scientific"]),
+            default: Text("automatic"),
+        ),
+    ],
+)
