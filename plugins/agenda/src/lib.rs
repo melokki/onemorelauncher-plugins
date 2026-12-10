@@ -46,9 +46,21 @@ pub struct Event {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(any(target_os = "macos", agenda_eds), derive(serde::Deserialize))]
+#[cfg_attr(any(target_os = "macos", agenda_eds), serde(deny_unknown_fields))]
+pub struct CalendarIdentity {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(any(target_os = "macos", agenda_eds), derive(serde::Deserialize))]
+#[cfg_attr(any(target_os = "macos", agenda_eds), serde(deny_unknown_fields))]
 pub struct Snapshot {
     pub events: Vec<Event>,
+    pub calendars: Vec<CalendarIdentity>,
     /// Visible on every response, including empty demo searches.
+    #[cfg_attr(any(target_os = "macos", agenda_eds), serde(default))]
     pub demo: bool,
 }
 
@@ -138,6 +150,19 @@ impl<P: CalendarProvider> Agenda<P> {
         self.current = None;
         self.targets.clear();
         self.permission_action = None;
+        if query.mode.as_deref() == Some("settings") {
+            if !query.text.is_empty() || query.context.is_some() || !query.filters.is_empty() || query.limit != 1 {
+                return error(ErrorCode::InvalidRequest, "Invalid settings query");
+            }
+            let preferences = match Preferences::from_settings(&query.settings) {
+                Ok(preferences) => preferences,
+                Err(reason) => return error(ErrorCode::InvalidRequest, reason),
+            };
+            let available = self.provider.check_access().and_then(|()| self.provider.catalogue(preferences.days));
+            let presentation = presentation::settings_info(available);
+            if presentation.validate(&[]).is_err() { return error(ErrorCode::Internal, "Invalid settings information"); }
+            return ResponseMessage::PresentedResults { items: Vec::new(), presentation };
+        }
         if query.mode.as_deref().is_some_and(|mode| mode != "schedule")
             || query.context.is_some()
             || query.filters.keys().any(|id| id != "calendar")
@@ -267,6 +292,37 @@ mod tests {
         let command = manifest.command("schedule").unwrap();
         assert!(command.global_shortcut);
         assert_eq!(command.mode, "schedule");
+    }
+
+    #[test]
+    fn settings_query_returns_only_choices_and_never_prompts() {
+        let mut agenda = Agenda::new(DemoProvider);
+        let mut request = query("", 1);
+        request.mode = Some("settings".into());
+        let ResponseMessage::PresentedResults { items, presentation } = agenda.query(1, &request) else { panic!("expected settings information") };
+        assert!(items.is_empty());
+        assert!(presentation.summary.is_none());
+        assert!(presentation.validate(&items).is_ok());
+        let info = presentation.settings_info.unwrap();
+        assert_eq!(info.status, "Demo calendar data");
+        assert_eq!(info.choices[0].options.len(), 3);
+        assert!(info.choices[0].options.iter().any(|option| option.value == "id:Work (demo)"));
+        assert!(matches!(agenda.invoke(&Invocation { query_id: 1, result_id: "calendar-access".into(), action_id: "request-access".into() }), ResponseMessage::Error { .. }));
+    }
+
+    #[test]
+    fn stable_calendar_selection_includes_empty_calendars() {
+        use oml_plugin_sdk::settings::Value;
+        let mut snapshot = DemoProvider.load(7).unwrap();
+        snapshot.calendars.push(CalendarIdentity { id: "empty-calendar".into(), name: "Empty calendar".into() });
+        let mut request = query("", MAX_RESULTS);
+        request.settings.insert("default-calendar".into(), Value::Text("id:empty-calendar".into()));
+        let preferences = Preferences::from_settings(&request.settings).unwrap();
+        let (items, presentation, _) = presentation::schedule(&snapshot, &request, &preferences);
+        assert!(items.is_empty());
+        assert!(presentation.validate(&items).is_ok());
+        let filter = &presentation.filters[0];
+        assert!(filter.options.iter().any(|option| option.id == filter.selected && option.label == "Empty calendar"));
     }
 
     #[test]
@@ -440,7 +496,7 @@ mod tests {
         fn check_access(&self) -> Result<(), CalendarError> { self.state.get() }
         fn load(&mut self, _days: u8) -> Result<Snapshot, CalendarError> {
             self.check_access()?;
-            Ok(Snapshot { events: Vec::new(), demo: false })
+            Ok(Snapshot { events: Vec::new(), calendars: Vec::new(), demo: false })
         }
         fn request_access(&mut self) -> Result<(), CalendarError> {
             self.requests.set(self.requests.get() + 1);
@@ -450,6 +506,26 @@ mod tests {
             self.settings_opens.set(self.settings_opens.get() + 1);
             Ok(())
         }
+    }
+
+    #[test]
+    fn settings_probe_does_not_request_denied_or_undetermined_permissions() {
+        let state = Rc::new(Cell::new(Err(CalendarError::NotDetermined)));
+        let requests = Rc::new(Cell::new(0));
+        let settings_opens = Rc::new(Cell::new(0));
+        let mut agenda = Agenda::new(PermissionProvider { state: state.clone(), requests: requests.clone(), settings_opens: settings_opens.clone() });
+        let mut request = query("", 1);
+        request.mode = Some("settings".into());
+        for (id, reason) in [(1, CalendarError::NotDetermined), (2, CalendarError::Denied)] {
+            state.set(Err(reason));
+            let ResponseMessage::PresentedResults { items, presentation } = agenda.query(id, &request) else { panic!("expected settings status") };
+            assert!(items.is_empty());
+            let info = presentation.settings_info.unwrap();
+            assert_eq!(info.status, reason.message());
+            assert!(info.choices.is_empty());
+        }
+        assert_eq!(requests.get(), 0);
+        assert_eq!(settings_opens.get(), 0);
     }
 
     #[test]

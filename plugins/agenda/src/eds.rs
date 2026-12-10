@@ -1,11 +1,12 @@
 //! Linux-only FFI; native allocations never cross allocator boundaries.
 #![allow(unsafe_code)]
 
-use crate::{CalendarError, Event, Snapshot};
+use crate::{CalendarError, CalendarIdentity, Snapshot};
 use std::{ffi::{CStr, c_char, c_int}, ptr::NonNull};
 
 unsafe extern "C" {
     fn agenda_eds_read(status: *mut c_int, days: c_int) -> *mut c_char;
+    fn agenda_eds_list(status: *mut c_int) -> *mut c_char;
     fn agenda_eds_free(data: *mut c_char);
 }
 
@@ -36,13 +37,36 @@ pub(crate) fn load(days: u8) -> Result<Snapshot, CalendarError> {
     let json = json.ok_or(CalendarError::ReadFailed)?;
     // SAFETY: NativeJson owns the buffer throughout decoding.
     let bytes = unsafe { CStr::from_ptr(json.0.as_ptr()) }.to_bytes();
-    let events: Vec<Event> = serde_json::from_slice(bytes).map_err(|_| CalendarError::DecodeFailed)?;
-    Ok(Snapshot { events, demo: false })
+    let snapshot: Snapshot = serde_json::from_slice(bytes).map_err(|_| CalendarError::DecodeFailed)?;
+    Ok(snapshot)
+}
+
+pub(crate) fn catalogue() -> Result<Vec<CalendarIdentity>, CalendarError> {
+    let mut code = 0;
+    // SAFETY: valid status pointer and owned NUL-terminated native allocation.
+    let raw = unsafe { agenda_eds_list(&mut code) };
+    let json = NonNull::new(raw).map(NativeJson);
+    status(code)?;
+    let json = json.ok_or(CalendarError::ReadFailed)?;
+    // SAFETY: NativeJson owns the allocation for the duration of decoding.
+    let bytes = unsafe { CStr::from_ptr(json.0.as_ptr()) }.to_bytes();
+    let calendars = serde_json::from_slice(bytes).map_err(|_| CalendarError::DecodeFailed)?;
+    Ok(calendars)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Event;
+
+    #[test]
+    fn catalogue_and_snapshot_json_contract() {
+        let catalogue: Vec<CalendarIdentity> = serde_json::from_str(r#"[{"id":"stable-id","name":"Empty calendar"}]"#).unwrap();
+        let snapshot: Snapshot = serde_json::from_str(r#"{"events":[],"calendars":[{"id":"stable-id","name":"Empty calendar"}]}"#).unwrap();
+        assert_eq!(snapshot.calendars, catalogue);
+        assert!(snapshot.events.is_empty());
+        assert!(!snapshot.demo);
+    }
 
     #[test]
     fn native_status_mapping_is_fail_closed() {

@@ -18,6 +18,8 @@
             global_shortcut: true,
         ),
     ],
+    settings_mode: Some("settings"),
+    dynamic_settings: ["default-calendar"],
     settings: [
         (
             id: "schedule-days",
@@ -42,8 +44,8 @@
         ),
         (
             id: "default-calendar",
-            label: "Default calendar name",
-            description: "Optional exact calendar name. Leave empty for all calendars. Missing or duplicate names fall back to all calendars. You can override this in Agenda.",
+            label: "Default calendar",
+            description: "Refresh extension information to choose a calendar. Empty means all calendars. You can override this in Agenda.",
             kind: Text(max_bytes: 256),
             default: Text(""),
         ),

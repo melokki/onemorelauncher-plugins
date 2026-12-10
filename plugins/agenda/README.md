@@ -214,3 +214,7 @@ This change requires the launcher SDK with `SummaryItem.detail` and
 `RowPresentation.marker_rgb`. During development, Agenda remains at 0.1.7;
 use a locally staged package to test same-version changes. Publish the final
 version only after the remaining refinement batches are complete.
+
+### Extension information (development)
+
+In Manager, use **Refresh** under Extension information to check calendar access and load default-calendar choices. This explicitly starts an enabled plugin for a bounded read-only settings query, with no permission prompt or meeting action. Choices list native calendars (including calendars without events); they store the native identifier (`id:` prefix), with existing exact-name preferences still supported. The native settings probe enumerates calendars without retrieving events. The selector is bounded to 63 individual calendars. The permission status describes the Manager-side query, which may have different macOS authorization attribution than the launcher. Reopen Agenda to apply saved changes. Event details contain structured metadata, never raw invitation notes or meeting credentials.

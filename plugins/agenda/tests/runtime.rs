@@ -97,3 +97,19 @@ fn native_handshake_does_not_read_calendar_or_request_permission() {
     let mut session = fixture.start(vec![Capability::ClipboardWrite, Capability::OpenUrl]);
     session.shutdown().unwrap();
 }
+
+#[cfg(feature = "demo-calendar")]
+#[test]
+fn settings_query_through_runtime_has_no_action_targets() {
+    let fixture = Fixture::new();
+    let cancel = Cancellation::default();
+    let mut session = fixture.start(vec![]);
+    let mut request = query("");
+    request.mode = Some("settings".into());
+    request.limit = 1;
+    let batch = session.query(request, &cancel).unwrap();
+    assert!(batch.items.is_empty());
+    assert_eq!(batch.presentation.unwrap().settings_info.unwrap().choices[0].options.len(), 3);
+    assert!(session.invoke(Invocation { query_id: batch.query_id, result_id: "event-0".into(), action_id: "copy-details".into() }, &cancel).is_err());
+    session.shutdown().unwrap();
+}

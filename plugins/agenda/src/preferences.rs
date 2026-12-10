@@ -1,4 +1,4 @@
-//! Host-owned settings. Only an explicit calendar-name preference is persisted.
+//! Host-owned settings. Only an explicitly selected calendar identifier or legacy name is persisted.
 use crate::MANIFEST;
 use oml_plugin_sdk::{
     manifest::Manifest,

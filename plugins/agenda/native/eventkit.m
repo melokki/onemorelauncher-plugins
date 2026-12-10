@@ -103,6 +103,40 @@ static id calendar_color(NSColor *color) {
             (unsigned)round(fmax(0, fmin(1, b)) * 255)];
 }
 
+static NSArray *calendar_catalogue(EKEventStore *store) {
+    NSArray<EKCalendar *> *calendars = [store calendarsForEntityType:EKEntityTypeEvent];
+    if (!calendars || calendars.count > 4096) return nil;
+    NSMutableArray *rows = [NSMutableArray arrayWithCapacity:calendars.count];
+    for (EKCalendar *calendar in calendars) {
+        NSString *identifier = calendar.calendarIdentifier ?: @"";
+        NSString *name = calendar.title ?: @"";
+        if (identifier.length > 4096 || name.length > 4096) return nil;
+        [rows addObject:@{ @"id": identifier, @"name": name }];
+    }
+    return rows;
+}
+
+static char *encode_json(id object, int *status) {
+    NSData *json = [NSJSONSerialization dataWithJSONObject:object options:0 error:NULL];
+    if (!json || json.length > 8 * 1024 * 1024) { *status = FAILED; return NULL; }
+    char *result = malloc(json.length + 1);
+    if (!result) { *status = FAILED; return NULL; }
+    memcpy(result, json.bytes, json.length);
+    result[json.length] = '\0';
+    return result;
+}
+
+char *agenda_calendar_list(int *status) {
+    @autoreleasepool {
+        *status = agenda_calendar_status();
+        if (*status != OK) return NULL;
+        EKEventStore *store = [[EKEventStore alloc] init];
+        NSArray *rows = calendar_catalogue(store);
+        if (!rows) { *status = FAILED; return NULL; }
+        return encode_json(rows, status);
+    }
+}
+
 char *agenda_calendar_read(int *status, int days) {
     @autoreleasepool {
         *status = agenda_calendar_status();
@@ -191,13 +225,9 @@ char *agenda_calendar_read(int *status, int days) {
                 }];
             }
         }
-        NSData *json = [NSJSONSerialization dataWithJSONObject:rows options:0 error:NULL];
-        if (!json || json.length > 8 * 1024 * 1024) { *status = FAILED; return NULL; }
-        char *result = malloc(json.length + 1);
-        if (!result) { *status = FAILED; return NULL; }
-        memcpy(result, json.bytes, json.length);
-        result[json.length] = '\0';
-        return result;
+        NSArray *calendars = calendar_catalogue(store);
+        if (!calendars) { *status = FAILED; return NULL; }
+        return encode_json(@{ @"events": rows, @"calendars": calendars }, status);
     }
 }
 

@@ -1,11 +1,16 @@
 //! OS adapters belong to the plugin, never the launcher.
-use crate::{CalendarError, Snapshot};
+use crate::{CalendarError, CalendarIdentity, Snapshot};
 
 pub trait CalendarProvider {
     fn check_access(&self) -> Result<(), CalendarError> { Ok(()) }
     fn request_access(&mut self) -> Result<(), CalendarError> { Err(CalendarError::UnsupportedPlatform) }
     fn open_settings(&mut self) -> Result<(), CalendarError> { Err(CalendarError::UnsupportedPlatform) }
     fn load(&mut self, days: u8) -> Result<Snapshot, CalendarError>;
+    fn catalogue(&mut self, days: u8) -> Result<(Vec<CalendarIdentity>, bool), CalendarError> {
+        let snapshot = self.load(days)?;
+        let calendars = crate::presentation::calendar_names(&snapshot).into_iter().map(|(id, name)| CalendarIdentity { id, name }).collect();
+        Ok((calendars, snapshot.demo))
+    }
 }
 
 #[derive(Default)]
@@ -32,6 +37,17 @@ impl CalendarProvider for NativeProvider {
         { let _ = days; Err(CalendarError::LinuxDependenciesMissing) }
         #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         { let _ = days; Err(CalendarError::UnsupportedPlatform) }
+    }
+
+    fn catalogue(&mut self, _days: u8) -> Result<(Vec<CalendarIdentity>, bool), CalendarError> {
+        #[cfg(target_os = "macos")]
+        { crate::eventkit::catalogue().map(|calendars| (calendars, false)) }
+        #[cfg(agenda_eds)]
+        { crate::eds::catalogue().map(|calendars| (calendars, false)) }
+        #[cfg(all(target_os = "linux", not(agenda_eds)))]
+        { Err(CalendarError::LinuxDependenciesMissing) }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        { Err(CalendarError::UnsupportedPlatform) }
     }
 
     fn open_settings(&mut self) -> Result<(), CalendarError> {
@@ -93,7 +109,7 @@ impl CalendarProvider for DemoProvider {
         ].into_iter().filter(|(day_key, ..)| day_key.parse::<u8>().is_ok_and(|day| day <= days)).map(|(day_key, day_label, order, title, calendar, time, status, attendees, recurring)| Event {
             day_key: day_key.into(), day_label: day_label.into(), order, title: title.into(), calendar: calendar.into(), calendar_id: calendar.into(), calendar_color: Some(if calendar.starts_with("Work") { "#e69155" } else { "#7fa8d5" }.into()), time: time.into(), status, attendees, recurring, meeting: None,
         }).collect();
-        Ok(Snapshot { events, demo: true })
+        Ok(Snapshot { events, calendars: Vec::new(), demo: true })
     }
 }
 

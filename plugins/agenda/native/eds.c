@@ -127,6 +127,46 @@ static gboolean instance(ICalComponent *comp, ICalTime *start, ICalTime *end,
     return s->status == OK;
 }
 
+/* Shared catalogue encoder; the settings query does not connect calendar clients. */
+static gboolean calendar_catalogue(JsonBuilder *json, GList *sources) {
+    if (g_list_length(sources) > 4096) return FALSE;
+    json_builder_begin_array(json);
+    for (GList *p = sources; p; p = p->next) {
+        ESource *source = p->data;
+        const gchar *id = e_source_get_uid(source), *name = e_source_get_display_name(source);
+        if (!id || !name || strlen(id) > 4096 || strlen(name) > 4096) return FALSE;
+        json_builder_begin_object(json);
+        string_field(json, "id", id); string_field(json, "name", name);
+        json_builder_end_object(json);
+    }
+    json_builder_end_array(json);
+    return TRUE;
+}
+
+static gchar *encode_json(JsonBuilder *json) {
+    JsonNode *root = json_builder_get_root(json);
+    JsonGenerator *generator = json_generator_new();
+    json_generator_set_root(generator, root);
+    gsize length = 0;
+    gchar *result = json_generator_to_data(generator, &length);
+    if (!result || length > MAX_JSON) g_clear_pointer(&result, g_free);
+    json_node_free(root); g_object_unref(generator);
+    return result;
+}
+
+char *agenda_eds_list(int *status) {
+    *status = FAILED;
+    g_autoptr(GError) error = NULL;
+    ESourceRegistry *registry = e_source_registry_new_sync(NULL, &error);
+    if (!registry) { *status = NO_SERVICE; return NULL; }
+    GList *sources = e_source_registry_list_enabled(registry, E_SOURCE_EXTENSION_CALENDAR);
+    JsonBuilder *json = json_builder_new();
+    gchar *result = calendar_catalogue(json, sources) ? encode_json(json) : NULL;
+    if (result) *status = OK;
+    g_object_unref(json); g_list_free_full(sources, g_object_unref); g_object_unref(registry);
+    return result;
+}
+
 /* Only invoked for a foreground snapshot. EDS owns account configuration. */
 char *agenda_eds_read(int *status, int days) {
     *status = FAILED;
@@ -144,6 +184,11 @@ char *agenda_eds_read(int *status, int days) {
     s.tomorrow = g_date_time_add_days(s.today, 1);
     s.end = g_date_time_add_days(s.today, days);
     s.status = s.links ? OK : FAILED;
+    gchar *result = NULL;
+    json_builder_begin_object(s.json);
+    json_builder_set_member_name(s.json, "calendars");
+    if (!calendar_catalogue(s.json, sources)) { s.status = FAILED; goto cleanup; }
+    json_builder_set_member_name(s.json, "events");
     json_builder_begin_array(s.json);
     for (GList *p = sources; p && s.status == OK; p = p->next) {
         ESource *source = p->data;
@@ -173,16 +218,12 @@ char *agenda_eds_read(int *status, int days) {
         g_object_unref(client);
     }
     json_builder_end_array(s.json);
-    gchar *result = NULL;
+    json_builder_end_object(s.json);
     if (s.status == OK) {
-        JsonNode *root = json_builder_get_root(s.json);
-        JsonGenerator *generator = json_generator_new();
-        json_generator_set_root(generator, root);
-        gsize length = 0;
-        result = json_generator_to_data(generator, &length);
-        if (!result || length > MAX_JSON) { g_clear_pointer(&result, g_free); s.status = FAILED; }
-        json_node_free(root); g_object_unref(generator);
+        result = encode_json(s.json);
+        if (!result) s.status = FAILED;
     }
+cleanup:
     *status = s.status;
     if (s.links) g_regex_unref(s.links);
     g_date_time_unref(s.now); g_date_time_unref(s.today); g_date_time_unref(s.tomorrow); g_date_time_unref(s.end);

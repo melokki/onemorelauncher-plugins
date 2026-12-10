@@ -1,6 +1,6 @@
 use crate::{CalendarError, EventStatus, Snapshot, preferences::Preferences};
 use oml_plugin_sdk::{
-    presentation::{Accessory, Filter, FilterOption, Group, Icon, ListPresentation, RowPresentation, StatusKind, Summary, SummaryItem, Tone},
+    presentation::{Accessory, ActionIcon, DetailField, Filter, FilterOption, Group, Icon, ListPresentation, ResultDetails, RowPresentation, SettingChoices, SettingOption, SettingsInfo, StatusKind, Summary, SummaryItem, Tone},
     protocol::{Action, Query, SearchResult},
 };
 use std::collections::BTreeMap;
@@ -57,6 +57,38 @@ pub(crate) fn unavailable(reason: CalendarError) -> Schedule {
     )
 }
 
+fn selectable_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 253 && id.trim() == id && !id.chars().any(char::is_control)
+}
+
+pub(crate) fn calendar_names(snapshot: &Snapshot) -> BTreeMap<String, String> {
+    let mut calendars: BTreeMap<_, _> = snapshot.calendars.iter().filter(|calendar| selectable_id(&calendar.id))
+        .map(|calendar| (calendar.id.clone(), label(&calendar.name, 100, "Calendar"))).collect();
+    for event in &snapshot.events {
+        let id = if event.calendar_id.is_empty() { event.calendar.clone() } else { event.calendar_id.clone() };
+        if selectable_id(&id) { calendars.insert(id, label(&event.calendar, 100, "Calendar")); }
+    }
+    calendars
+}
+
+pub(crate) fn settings_info(available: Result<(Vec<crate::CalendarIdentity>, bool), CalendarError>) -> ListPresentation {
+    let info = match available {
+        Ok((entries, demo)) => {
+            let calendars: BTreeMap<_, _> = entries.into_iter().filter(|calendar| selectable_id(&calendar.id))
+                .map(|calendar| (calendar.id, label(&calendar.name, 100, "Calendar"))).collect();
+            let mut options = vec![SettingOption { value: String::new(), label: "All calendars".into() }];
+            for (index, (id, name)) in calendars.iter().take(63).enumerate() {
+                let duplicate = calendars.values().filter(|value| *value == name).count() > 1;
+                options.push(SettingOption { value: format!("id:{id}"), label: if duplicate { format!("{name} ({})", index + 1) } else { name.clone() } });
+            }
+            SettingsInfo { status: if demo { "Demo calendar data".into() } else { "Calendar catalogue available in this settings session".into() },
+                choices: vec![SettingChoices { setting_id: "default-calendar".into(), options }] }
+        }
+        Err(reason) => SettingsInfo { status: reason.message().into(), choices: Vec::new() },
+    };
+    ListPresentation { settings_info: Some(info), ..Default::default() }
+}
+
 fn calendar_rgb(value: Option<&str>) -> Option<[u8; 3]> {
     let hex = value?.strip_prefix('#')?;
     if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) { return None; }
@@ -67,7 +99,7 @@ fn calendar_rgb(value: Option<&str>) -> Option<[u8; 3]> {
 pub(crate) fn schedule(snapshot: &Snapshot, query: &Query, preferences: &Preferences) -> Schedule {
     let needle = query.text.trim().to_lowercase();
     let calendar_key = |event: &crate::Event| if event.calendar_id.is_empty() { event.calendar.clone() } else { event.calendar_id.clone() };
-    let calendars: BTreeMap<_, _> = snapshot.events.iter().map(|event| (calendar_key(event), label(&event.calendar, 100, "Calendar"))).collect();
+    let calendars = calendar_names(snapshot);
     // Reserve one option for All calendars. Stable indices are scoped to this snapshot.
     let options: Vec<_> = calendars.iter().take(63).enumerate().map(|(index, (key, name))| {
         let duplicate = calendars.values().filter(|value| *value == name).count() > 1;
@@ -81,12 +113,13 @@ pub(crate) fn schedule(snapshot: &Snapshot, query: &Query, preferences: &Prefere
         options.iter().find(|(_, option)| &option.id == id)
     } else if preferences.default_calendar.is_empty() {
         None
+    } else if let Some(id) = preferences.default_calendar.strip_prefix("id:") {
+        options.iter().find(|(key, _)| key == id)
     } else {
-        let keys: std::collections::BTreeSet<_> = snapshot.events.iter()
-            .filter(|event| event.calendar.trim() == preferences.default_calendar.as_str())
-            .map(calendar_key).collect();
-        if keys.len() == 1 {
-            keys.first().and_then(|key| options.iter().find(|(candidate, _)| candidate == key))
+        let mut keys = calendars.iter().filter(|(_, name)| name.as_str() == preferences.default_calendar.as_str()).map(|(key, _)| key);
+        let first = keys.next();
+        if keys.next().is_none() {
+            first.and_then(|key| options.iter().find(|(candidate, _)| candidate == key))
         } else { None }
     };
     let matches_calendar = |event: &crate::Event| selected.is_none_or(|(key, _)| calendar_key(event).as_str() == key.as_str());
@@ -106,6 +139,7 @@ pub(crate) fn schedule(snapshot: &Snapshot, query: &Query, preferences: &Prefere
     let mut previous_day = None;
     let mut matched = 0;
     let mut details_on_activate = Vec::new();
+    let mut details = Vec::new();
     let mut preferred: Option<(u8, String)> = None;
     // The next timed event is independent of the current text filter.
     let next = snapshot.events.iter().find(|event| visible(event) && event.status == EventStatus::Current && event.time != "All day")
@@ -201,6 +235,25 @@ pub(crate) fn schedule(snapshot: &Snapshot, query: &Query, preferences: &Prefere
         if let Some(count) = event.attendees { detail.push_str(&format!("\nAttendees: {count}")); }
         if event.recurring { detail.push_str("\nRecurring event"); }
         if let Some(meeting) = &event.meeting && !snapshot.demo { detail.push_str(&format!("\nMeeting: {}", meeting.provider().name())); }
+        let mut fields = vec![
+            DetailField { label: "Date".into(), value: day.clone(), icon: Some(Icon::Calendar) },
+            DetailField { label: "Time".into(), value: time.clone(), icon: Some(Icon::Clock) },
+            DetailField { label: "Calendar".into(), value: calendar.clone(), icon: Some(Icon::Calendar) },
+            DetailField { label: "Status".into(), value: match event.status { EventStatus::Past => "Past", EventStatus::Current => "In progress", EventStatus::Upcoming => "Upcoming" }.into(), icon: Some(icon) },
+        ];
+        if let Some(count) = event.attendees { fields.push(DetailField { label: "Attendees".into(), value: count.to_string(), icon: Some(Icon::People) }); }
+        if event.recurring { fields.push(DetailField { label: "Recurrence".into(), value: "Recurring event".into(), icon: Some(Icon::Repeat) }); }
+        if let Some(meeting) = &event.meeting && !snapshot.demo { fields.push(DetailField { label: "Meeting".into(), value: meeting.provider().name().into(), icon: Some(Icon::Video) }); }
+        let action_icons = actions.iter().filter_map(|action| {
+            let icon = match action.id.as_str() {
+                "join-meeting" => Icon::Video,
+                "copy-details" => Icon::Copy,
+                "copy-meeting-link" => Icon::Link,
+                _ => return None,
+            };
+            Some(ActionIcon { action_id: action.id.clone(), icon })
+        }).collect();
+        details.push(ResultDetails { result_id: id.clone(), fields, action_icons });
         items.push(SearchResult {
             id,
             title,
@@ -232,6 +285,8 @@ pub(crate) fn schedule(snapshot: &Snapshot, query: &Query, preferences: &Prefere
         status: None,
         preferred_result: preferred.map(|(_, id)| id),
         details_on_activate,
+        details,
+        settings_info: None,
     };
     (items, presentation, targets)
 }
