@@ -5,7 +5,13 @@ use oml_plugin_sdk::{
 };
 use std::collections::BTreeMap;
 
-type Schedule = (Vec<SearchResult>, ListPresentation, BTreeMap<String, String>);
+pub(crate) struct EventActions {
+    pub details: String,
+    pub meeting: Option<crate::meetings::Meeting>,
+    pub joinable: bool,
+}
+
+type Schedule = (Vec<SearchResult>, ListPresentation, BTreeMap<String, EventActions>);
 
 // Native calendars may contain control characters, empty strings or very long
 // labels. Normalize before creating bounded host presentation strings.
@@ -56,7 +62,7 @@ pub(crate) fn schedule(snapshot: &Snapshot, query: &Query) -> Schedule {
     let mut items = Vec::new();
     let mut rows = Vec::new();
     let mut groups: Vec<Group> = Vec::new();
-    let mut copies = BTreeMap::new();
+    let mut targets = BTreeMap::new();
     let mut previous_day = None;
     let mut matched = 0;
     for (index, event) in snapshot.events.iter().enumerate() {
@@ -102,6 +108,16 @@ pub(crate) fn schedule(snapshot: &Snapshot, query: &Query) -> Schedule {
         if event.recurring {
             accessories.push(Accessory { icon: Some(Icon::Repeat), text: None, tone });
         }
+        // Demo events never expose real conferencing destinations.
+        let meeting = if snapshot.demo { None } else { event.meeting.clone() };
+        let joinable = meeting.is_some() && event.status != EventStatus::Past;
+        if let Some(meeting) = &meeting {
+            accessories.push(Accessory {
+                icon: Some(Icon::Video),
+                text: Some(meeting.provider().indicator().into()),
+                tone,
+            });
+        }
         rows.push(RowPresentation {
             result_id: id.clone(),
             leading_icon: Some(icon),
@@ -110,13 +126,23 @@ pub(crate) fn schedule(snapshot: &Snapshot, query: &Query) -> Schedule {
             accessories,
         });
         let demo_prefix = if snapshot.demo { "Fictional demo event\n" } else { "" };
-        copies.insert(id.clone(), format!("{demo_prefix}{title}\n{day} · {time}\n{calendar}"));
+        let mut actions = Vec::new();
+        if let Some(meeting) = &meeting && joinable {
+            actions.push(Action { id: "join-meeting".into(), label: format!("Join {}", meeting.provider().name()) });
+        }
+        actions.push(Action { id: "copy-details".into(), label: "Copy event details".into() });
+        if meeting.is_some() {
+            actions.push(Action { id: "copy-meeting-link".into(), label: "Copy meeting link".into() });
+        }
+        targets.insert(id.clone(), EventActions {
+            details: format!("{demo_prefix}{title}\n{day} · {time}\n{calendar}"), meeting, joinable,
+        });
         items.push(SearchResult {
             id,
             title,
             subtitle: Some(calendar),
             preview: None,
-            actions: vec![Action { id: "copy-details".into(), label: "Copy event details".into() }],
+            actions,
         });
     }
     let counts = if matched == 0 {
@@ -136,7 +162,7 @@ pub(crate) fn schedule(snapshot: &Snapshot, query: &Query) -> Schedule {
         rows,
         filters: Vec::new(),
     };
-    (items, presentation, copies)
+    (items, presentation, targets)
 }
 
 #[cfg(test)]

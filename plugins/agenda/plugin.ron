@@ -1,13 +1,13 @@
 (
     id: "org.onemorelauncher.agenda",
     name: "Agenda",
-    version: "0.1.1",
+    version: "0.1.2",
     publisher: "One More Launcher",
-    description: "Browse your calendar schedule locally using read-only native calendar access.",
+    description: "View your calendar schedule and join meetings using read-only native calendar access.",
     protocol: 1,
     executable: "oml-plugin-agenda",
     lifecycle: Session,
-    capabilities: [ClipboardWrite],
+    capabilities: [ClipboardWrite, OpenUrl],
     activation: [Explicit],
     commands: [
         (

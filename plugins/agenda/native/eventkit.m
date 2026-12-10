@@ -53,6 +53,35 @@ int agenda_calendar_authorize(void) {
     }
 }
 
+// Keep only bounded URL candidates across the FFI boundary, not notes or
+// locations. Rust validates destinations before retaining a meeting target.
+static void append_candidates(NSMutableArray<NSString *> *candidates, NSRegularExpression *regex, NSString *text) {
+    if (!text.length) return;
+    NSUInteger length = MIN(text.length, (NSUInteger)262144);
+    __block NSUInteger accepted = 0;
+    [regex enumerateMatchesInString:text options:0 range:NSMakeRange(0, length)
+        usingBlock:^(NSTextCheckingResult *match, NSMatchingFlags flags, BOOL *stop) {
+            (void)flags;
+            if (!match) return;
+            if (accepted >= 16) { *stop = YES; return; }
+            // Never retain a partial candidate at the bounded scan boundary.
+            if (NSMaxRange(match.range) == length && length < text.length) return;
+            if (match.range.length > 8192) return;
+            NSString *url = [text substringWithRange:match.range];
+            // Invitations may be HTML or plain prose. Decode HTML ampersands,
+            // preserving the remaining opaque path and query. Remove a closing
+            // parenthesis only if the URL was explicitly enclosed in prose.
+            url = [url stringByReplacingOccurrencesOfString:@"&amp;" withString:@"&" options:NSCaseInsensitiveSearch range:NSMakeRange(0, url.length)];
+            if (match.range.location > 0 && [text characterAtIndex:match.range.location - 1] == '(' && [url hasSuffix:@")"]) {
+                url = [url substringToIndex:url.length - 1];
+            }
+            if (url.length && url.length <= 8192 && ![candidates containsObject:url]) {
+                [candidates addObject:url];
+                accepted++;
+            }
+        }];
+}
+
 // Return a malloc-owned, NUL-terminated UTF-8 JSON array, or NULL on error.
 // This function never requests permission; it is called only from a query.
 char *agenda_calendar_read(int *status) {
@@ -85,6 +114,9 @@ char *agenda_calendar_read(int *status) {
         time.calendar = calendar;
         time.timeZone = calendar.timeZone;
         time.dateFormat = @"HH:mm";
+        NSRegularExpression *linkRegex = [NSRegularExpression regularExpressionWithPattern:@"(?<![A-Za-z0-9+.-])https://[^\\s<>\"']+" options:NSRegularExpressionCaseInsensitive error:NULL];
+        if (!linkRegex) { *status = FAILED; return NULL; }
+        NSUInteger candidateBytes = 0;
         NSMutableArray *rows = [NSMutableArray arrayWithCapacity:events.count];
         for (EKEvent *event in events) {
             @autoreleasepool {
@@ -112,18 +144,29 @@ char *agenda_calendar_read(int *status) {
                 }
                 NSString *state = [b compare:now] != NSOrderedDescending ? @"past" :
                                   ([a compare:now] == NSOrderedDescending ? @"upcoming" : @"current");
-                // Titles and calendar names are the only private free-form fields in this batch.
+                // Do not export raw invitation notes or locations.
                 NSString *title = event.title ?: @"";
                 NSString *name = event.calendar.title ?: @"";
                 // Reject oversized native payloads rather than silently dropping events.
                 if (title.length > 4096 || name.length > 4096) { *status = FAILED; return NULL; }
                 NSUInteger count = event.attendees.count;
                 id attendees = count ? @((uint32_t)MIN(count, (NSUInteger)UINT32_MAX)) : (id)[NSNull null];
+                NSMutableArray<NSString *> *candidates = [NSMutableArray array];
+                NSString *explicitURL = event.URL.absoluteString;
+                if (explicitURL.length && explicitURL.length <= 8192) [candidates addObject:explicitURL];
+                append_candidates(candidates, linkRegex, event.location);
+                append_candidates(candidates, linkRegex, event.notes);
+                for (NSString *candidate in candidates) {
+                    candidateBytes += [candidate lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+                }
+                // Bound aggregate candidate memory as well as serialized payload.
+                if (candidateBytes > 4 * 1024 * 1024) { *status = FAILED; return NULL; }
                 [rows addObject:@{
                     @"day_key": [key stringFromDate:visible], @"day_label": dateLabel,
                     @"order": @(event.isAllDay ? INT64_MIN : (int64_t)a.timeIntervalSince1970),
                     @"title": title, @"calendar": name, @"time": timeLabel,
-                    @"status": state, @"attendees": attendees, @"recurring": @(event.recurrenceRules.count > 0)
+                    @"status": state, @"attendees": attendees, @"recurring": @(event.recurrenceRules.count > 0),
+                    @"meeting_candidates": candidates
                 }];
             }
         }

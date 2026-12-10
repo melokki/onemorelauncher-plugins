@@ -1,10 +1,11 @@
-## Agenda 0.1.1 — native calendar development build
+## Agenda 0.1.2 — calendar and meetings
 
 Agenda is a separate foreground-session plugin with a `schedule` command,
-optional global shortcut, grouped native presentation and clipboard permission
-for copying selected event details. The normal build reads native calendars on
+optional global shortcut, grouped native presentation, clipboard and open-link
+permissions for selected events. The normal build reads native calendars on
 macOS 14 or newer through EventKit. Other systems display an unsupported state.
-It never falls back to demo data. Joining meetings is not implemented yet.
+It never falls back to demo data. Recognized Teams, Meet, Zoom and Webex links
+are available as explicit event actions.
 
 ### Build and install
 
@@ -27,7 +28,8 @@ just stage-agenda
 ```
 
 Install or update `target/packages/org.onemorelauncher.agenda` in Manager,
-then enable Agenda. Version 0.1.1 is an update from the Batch 7 preview (0.1.0).
+then enable Agenda. Version 0.1.2 adds the OpenUrl capability. Approve the new
+capability in Manager and re-enable Agenda after updating if required.
 Do not overwrite an installed plugin executable manually. Run:
 
 ```sh
@@ -61,11 +63,13 @@ Time displays use 24-hour time; the current/past status is evaluated at fetch.
 The SDK returns at most 64 results per query and reports matching totals.
 The native adapter rejects more than 4096 fetched events or an oversized
 native payload with an explicit error. No calendar data is cached to disk,
-logged, synchronized or sent to external services. This batch reads event
-names, calendar names, times, attendee counts and recurrence status, not
-meeting notes or attendee identities. OS authorization is checked on each
-query and before copying an event; revocation discards the snapshot on the
-next such interaction. Native plugins are not sandboxed by the host SDK.
+logged, synchronized or sent to external services. This version reads event
+names, calendar names, times, attendee counts and recurrence status, and
+scans event URLs, locations and notes for direct conferencing destinations.
+Only bounded URL candidates cross the native adapter boundary. Only the first
+recognized meeting link is retained per event, not raw notes or attendee
+identities. OS authorization is checked on each query and before invoking an
+event action; revocation discards the snapshot on the next such interaction. Native plugins are not sandboxed by the host SDK.
 
 ### Developer-only preview
 
@@ -75,5 +79,28 @@ macOS native runtime tests only perform the handshake, not access personal
 calendars. Do not install the demo over a normal build of the same version;
 use Manager to uninstall/reinstall if switching between those builds.
 Agenda is not listed in the official catalogue until real installation and
-permission behavior are validated. Linux support and meeting joining remain
+permission behavior are validated. Linux support and full event details remain
 future batches.
+
+### Meeting actions
+
+- Current and upcoming events with a recognized link show a compact provider
+  indicator and expose Join as the first action (Enter or existing row
+  activation). Alt+Enter opens the Actions menu, including Copy meeting link
+  and Copy event details. Past meetings keep copy actions, but no Join action.
+- Direct HTTPS links are considered in URL, location, then notes order. The
+  recognizer accepts a deliberately narrow set of conferencing hostnames and
+  paths. Opaque invitation tokens are not percent-decoded or rebuilt. HTML
+  `&amp;` is decoded in free text, and enclosing prose parentheses are removed.
+  The scan is bounded to 262144 UTF-16 code units and 16 distinct candidates
+  per free-text field. The first recognized candidate wins. Redirect wrappers
+  (including Safe Links), unsupported formats and non-ASCII URLs are not opened.
+- The plugin only returns an OpenUrl outcome for an explicitly selected,
+  current result; the launcher checks its permission and opens the destination
+  via the system URL handler. No meeting SDK, OAuth or network request is made
+  by Agenda. The browser or conferencing app may still require login or meeting
+  confirmation. Provider labels use existing semantic icons, not brand artwork.
+- Join availability follows the foreground snapshot status, refreshed on
+  reopening. The existing launcher owns post-action focus and dismissal.
+  Demo builds never expose Join or Copy meeting link actions. Tests use synthetic
+  links and do not open conferencing applications.

@@ -75,8 +75,11 @@ mod tests {
 
     #[test]
     fn native_json_contract_decodes_without_calendar_access() {
-        let event: Event = serde_json::from_str(r#"{"day_key":"2026-12-10","day_label":"Today","order":123,"title":"Example","calendar":"Example calendar","time":"10:00 – 11:00","status":"upcoming","attendees":null,"recurring":false}"#).unwrap();
+        let event: Event = serde_json::from_str(r#"{"day_key":"2026-12-10","day_label":"Today","order":123,"title":"Example","calendar":"Example calendar","time":"10:00 – 11:00","status":"upcoming","attendees":null,"recurring":false,"meeting_candidates":["https://example.org/meeting","https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc/0?context=%7B%7D","https://zoom.us/j/123"]}"#).unwrap();
         assert_eq!(event.status, crate::EventStatus::Upcoming);
         assert_eq!(event.attendees, None);
+        let meeting = event.meeting.unwrap();
+        assert_eq!(meeting.provider(), crate::meetings::Provider::Teams);
+        assert_eq!(meeting.url(), "https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc/0?context=%7B%7D");
     }
 }

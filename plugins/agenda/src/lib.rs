@@ -2,6 +2,7 @@
 #[cfg(target_os = "macos")]
 mod eventkit;
 mod presentation;
+pub mod meetings;
 pub mod providers;
 
 use oml_plugin_sdk::protocol::{ErrorCode, Invocation, Outcome, Query, RequestId, ResponseMessage};
@@ -32,6 +33,8 @@ pub struct Event {
     pub status: EventStatus,
     pub attendees: Option<u32>,
     pub recurring: bool,
+    #[cfg_attr(target_os = "macos", serde(rename = "meeting_candidates", default, deserialize_with = "meetings::deserialize_candidates"))]
+    pub meeting: Option<meetings::Meeting>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,17 +88,17 @@ pub struct Agenda<P> {
     snapshot: Option<Snapshot>,
     permission_action: bool,
     current: Option<RequestId>,
-    copies: BTreeMap<String, String>,
+    targets: BTreeMap<String, presentation::EventActions>,
 }
 
 impl<P: CalendarProvider> Agenda<P> {
     pub fn new(provider: P) -> Self {
-        Self { provider, snapshot: None, permission_action: false, current: None, copies: BTreeMap::new() }
+        Self { provider, snapshot: None, permission_action: false, current: None, targets: BTreeMap::new() }
     }
 
     pub fn query(&mut self, id: RequestId, query: &Query) -> ResponseMessage {
         self.current = None;
-        self.copies.clear();
+        self.targets.clear();
         self.permission_action = false;
         if query.mode.as_deref().is_some_and(|mode| mode != "schedule")
             || query.context.is_some() || !query.settings.is_empty()
@@ -113,7 +116,7 @@ impl<P: CalendarProvider> Agenda<P> {
             }
             Ok(())
         });
-        let (items, presentation, copies) = match available {
+        let (items, presentation, targets) = match available {
             Ok(()) => presentation::schedule(self.snapshot.as_ref().expect("loaded snapshot"), query),
             Err(reason) => {
                 self.snapshot = None;
@@ -127,7 +130,7 @@ impl<P: CalendarProvider> Agenda<P> {
             return error(ErrorCode::Internal, "Invalid Agenda presentation");
         }
         self.current = Some(id);
-        self.copies = copies;
+        self.targets = targets;
         ResponseMessage::PresentedResults { items, presentation }
     }
 
@@ -149,26 +152,32 @@ impl<P: CalendarProvider> Agenda<P> {
         }
         if let Err(reason) = self.provider.check_access() {
             self.current = None;
-            self.copies.clear();
+            self.targets.clear();
             self.permission_action = false;
             self.snapshot = None;
             return error(ErrorCode::Internal, reason.message());
         }
-        if invocation.action_id != "copy-details" {
-            return error(ErrorCode::InvalidRequest, "Unknown Agenda action");
-        }
-        let Some(details) = self.copies.remove(&invocation.result_id) else {
+        let Some(target) = self.targets.get(&invocation.result_id) else {
             return error(ErrorCode::StaleResult, "Event selection is no longer current");
         };
+        let outcome = match invocation.action_id.as_str() {
+            "copy-details" => Some(Outcome::CopyText(target.details.clone())),
+            "join-meeting" if target.joinable => target.meeting.as_ref().map(|m| Outcome::OpenUrl(m.url().into())),
+            "copy-meeting-link" => target.meeting.as_ref().map(|m| Outcome::CopyText(m.url().into())),
+            _ => None,
+        };
+        let Some(outcome) = outcome else {
+            return error(ErrorCode::InvalidRequest, "Unknown or unavailable Agenda action");
+        };
         self.current = None;
-        self.copies.clear();
-        ResponseMessage::Invoked { outcome: Outcome::CopyText(details) }
+        self.targets.clear();
+        ResponseMessage::Invoked { outcome }
     }
 
     pub fn cancel(&mut self, target: RequestId) {
         if self.current == Some(target) {
             self.current = None;
-            self.copies.clear();
+            self.targets.clear();
             self.permission_action = false;
         }
     }
@@ -200,6 +209,7 @@ mod tests {
         let manifest = Manifest::from_reader(MANIFEST.as_bytes()).unwrap();
         assert_eq!(manifest.lifecycle, Lifecycle::Session);
         assert_eq!(manifest.id, ID);
+        assert!(manifest.capabilities.contains(&oml_plugin_sdk::manifest::Capability::OpenUrl));
         let command = manifest.command("schedule").unwrap();
         assert!(command.global_shortcut);
         assert_eq!(command.mode, "schedule");
@@ -302,6 +312,82 @@ mod tests {
         assert!(items.is_empty());
         assert_eq!(presentation.summary.unwrap().subtitle.unwrap(), CalendarError::Denied.message());
         assert!(agenda.snapshot.is_none());
+    }
+
+    struct MeetingProvider {
+        demo: bool,
+        allowed: Rc<Cell<bool>>,
+    }
+
+    impl CalendarProvider for MeetingProvider {
+        fn check_access(&self) -> Result<(), CalendarError> {
+            if self.allowed.get() { Ok(()) } else { Err(CalendarError::Denied) }
+        }
+
+        fn load(&mut self) -> Result<Snapshot, CalendarError> {
+            self.check_access()?;
+            let mut snapshot = DemoProvider.load()?;
+            snapshot.demo = self.demo;
+            for event in &mut snapshot.events[..3] {
+                event.meeting = meetings::Meeting::parse("https://teams.microsoft.com/meet/123?p=synthetic-token");
+            }
+            Ok(snapshot)
+        }
+    }
+
+    #[test]
+    fn current_and_upcoming_meetings_have_join_primary_and_past_does_not() {
+        let mut agenda = Agenda::new(MeetingProvider { demo: false, allowed: Rc::new(Cell::new(true)) });
+        let ResponseMessage::PresentedResults { items, presentation } = agenda.query(1, &query("", MAX_RESULTS)) else { panic!("expected results") };
+        assert_eq!(items[0].actions[0].id, "copy-details");
+        assert!(items[0].actions.iter().all(|action| action.id != "join-meeting"));
+        assert_eq!(items[1].actions[0].id, "join-meeting");
+        assert_eq!(items[2].actions[0].id, "join-meeting");
+        assert_eq!(items[3].actions.len(), 1);
+        assert!(presentation.rows[1].accessories.iter().any(|a| a.text.as_deref() == Some("Teams")));
+        assert!(presentation.validate(&items).is_ok());
+        assert!(!format!("{items:?} {presentation:?}").contains("synthetic-token"));
+    }
+
+    #[test]
+    fn explicit_join_and_copy_preserve_link_and_invalidate_previous_targets() {
+        let mut agenda = Agenda::new(MeetingProvider { demo: false, allowed: Rc::new(Cell::new(true)) });
+        let link = "https://teams.microsoft.com/meet/123?p=synthetic-token";
+        let ResponseMessage::PresentedResults { items, .. } = agenda.query(1, &query("refinement", MAX_RESULTS)) else { panic!("expected results") };
+        let mut invocation = Invocation { query_id: 1, result_id: items[0].id.clone(), action_id: "join-meeting".into() };
+        let ResponseMessage::Invoked { outcome: Outcome::OpenUrl(url) } = agenda.invoke(&invocation) else { panic!("expected URL outcome") };
+        assert_eq!(url, link);
+        assert!(matches!(agenda.invoke(&invocation), ResponseMessage::Error { code: ErrorCode::StaleResult, .. }));
+        let _ = agenda.query(2, &query("refinement", MAX_RESULTS));
+        invocation.query_id = 2;
+        invocation.action_id = "copy-meeting-link".into();
+        assert!(matches!(agenda.invoke(&invocation), ResponseMessage::Invoked { outcome: Outcome::CopyText(url) } if url == link));
+    }
+
+    #[test]
+    fn revoked_permission_and_hidden_or_past_events_cannot_join() {
+        let allowed = Rc::new(Cell::new(true));
+        let mut agenda = Agenda::new(MeetingProvider { demo: false, allowed: allowed.clone() });
+        let _ = agenda.query(1, &query("", MAX_RESULTS));
+        let mut invocation = Invocation { query_id: 1, result_id: "event-0".into(), action_id: "join-meeting".into() };
+        assert!(matches!(agenda.invoke(&invocation), ResponseMessage::Error { code: ErrorCode::InvalidRequest, .. }));
+        let _ = agenda.query(2, &query("refinement", MAX_RESULTS));
+        invocation.query_id = 2;
+        invocation.result_id = "event-1".into();
+        assert!(matches!(agenda.invoke(&invocation), ResponseMessage::Error { code: ErrorCode::StaleResult, .. }));
+        invocation.result_id = "event-2".into();
+        allowed.set(false);
+        assert!(matches!(agenda.invoke(&invocation), ResponseMessage::Error { .. }));
+        assert!(agenda.snapshot.is_none());
+        assert!(agenda.targets.is_empty());
+    }
+
+    #[test]
+    fn demo_never_exposes_join_or_copy_link_actions_even_with_candidates() {
+        let mut agenda = Agenda::new(MeetingProvider { demo: true, allowed: Rc::new(Cell::new(true)) });
+        let ResponseMessage::PresentedResults { items, .. } = agenda.query(1, &query("", MAX_RESULTS)) else { panic!("expected results") };
+        assert!(items.iter().all(|item| item.actions.len() == 1 && item.actions[0].id == "copy-details"));
+        assert!(matches!(agenda.invoke(&Invocation { query_id: 1, result_id: "event-2".into(), action_id: "join-meeting".into() }), ResponseMessage::Error { .. }));
     }
 
 }

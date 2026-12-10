@@ -45,7 +45,7 @@ fn query(text: &str) -> Query {
 fn normal_build_reports_unavailable_without_fake_events() {
     let fixture = Fixture::new();
     let cancel = Cancellation::default();
-    let mut session = fixture.start(vec![Capability::ClipboardWrite]);
+    let mut session = fixture.start(vec![Capability::ClipboardWrite, Capability::OpenUrl]);
     let first = session.query(query(""), &cancel).unwrap();
     assert!(first.items.is_empty());
     assert_eq!(first.presentation.unwrap().summary.unwrap().title, "Agenda");
@@ -61,7 +61,7 @@ fn normal_build_reports_unavailable_without_fake_events() {
 fn demo_supports_grouped_results_and_reuses_the_process() {
     let fixture = Fixture::new();
     let cancel = Cancellation::default();
-    let mut session = fixture.start(vec![Capability::ClipboardWrite]);
+    let mut session = fixture.start(vec![Capability::ClipboardWrite, Capability::OpenUrl]);
     let first = session.query(query(""), &cancel).unwrap();
     assert_eq!(first.items.len(), 7);
     assert_eq!(first.presentation.unwrap().groups.len(), 3);
@@ -94,6 +94,6 @@ fn copy_requires_host_permission() {
 #[test]
 fn native_handshake_does_not_read_calendar_or_request_permission() {
     let fixture = Fixture::new();
-    let mut session = fixture.start(vec![Capability::ClipboardWrite]);
+    let mut session = fixture.start(vec![Capability::ClipboardWrite, Capability::OpenUrl]);
     session.shutdown().unwrap();
 }
