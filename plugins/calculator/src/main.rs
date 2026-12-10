@@ -132,7 +132,7 @@ mod tests {
         responses
     }
     fn query(text: &str) -> RequestMessage {
-        RequestMessage::Query(Query { text: text.into(), mode: None, limit: 6, context: None, settings: Default::default() })
+        RequestMessage::Query(Query { text: text.into(), mode: None, limit: 6, context: None, settings: Default::default(), filters: Default::default() })
     }
     fn action(query_id: u64) -> RequestMessage {
         RequestMessage::Invoke(Invocation { query_id, result_id: "answer".into(), action_id: "copy".into() })

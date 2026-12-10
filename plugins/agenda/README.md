@@ -1,4 +1,4 @@
-## Agenda 0.1.2 — calendar and meetings
+## Agenda — calendar and meetings
 
 Agenda is a separate foreground-session plugin with a `schedule` command,
 optional global shortcut, grouped native presentation, clipboard and open-link
@@ -20,11 +20,11 @@ members. Marketplace updates require a newer version.
 
 ### Build and install locally
 
-Agenda requires the core SDK changes through Batch 6. Keep the actual published
+Agenda requires the core SDK changes through Batch 10B (including `Query.filters`). Keep the actual published
 core revision in `registry/sources.json` and the matching sibling checkout.
 The companion Batch 8 launcher patch adds the macOS calendar privacy purpose
 string to the existing application bundle; install that updated bundle first.
-No SDK or runtime wire changes are needed. Xcode Command Line Tools with a
+The updated SDK omits empty filter maps for compatibility with existing peers. Xcode Command Line Tools with a
 macOS 14+ SDK are required on macOS; the build compiles a private Objective-C
 adapter and links EventKit and Foundation into the existing single executable.
 No native helper file or Swift runtime needs to be installed separately.
@@ -91,7 +91,7 @@ calendars. Do not install the demo over a normal build of the same version;
 use Manager to uninstall/reinstall if switching between those builds.
 Agenda is listed in the official source catalogue. Native installation and
 permission behavior still require validation on the installed launcher. Linux
-support and full event details remain future batches.
+support and richer event descriptions remain future batches.
 
 ### Meeting actions
 
@@ -115,3 +115,17 @@ support and full event details remain future batches.
   reopening. The existing launcher owns post-action focus and dismissal.
   Demo builds never expose Join or Copy meeting link actions. Tests use synthetic
   links and do not open conferencing applications.
+
+### Calendar filters and details
+
+Choose a calendar using the filter button or Alt+Down, then arrow keys and Enter.
+Escape cancels the chooser. The choices include All calendars and calendars
+with events in the seven-day snapshot (up to 63 individual calendars). Filtering
+and text search combine; changing either does not reload EventKit. Reopening
+Agenda resets the filter. Calendars with duplicate names remain distinct by
+native calendar identifier; only local opaque option IDs leave the plugin.
+The next-event summary follows the selected calendar, independent of text search.
+Open Alt+Enter → View details to read date, time, calendar, status, attendees,
+recurrence and recognized meeting provider. Existing Join and Copy actions are
+available in the details view. Raw descriptions, attendee identities and URL
+credentials are not displayed in event details.

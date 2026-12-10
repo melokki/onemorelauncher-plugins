@@ -32,7 +32,7 @@ impl Drop for Fixture {
     fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
 }
 fn query(text: &str) -> Query {
-    Query { text: text.into(), mode: None, limit: 6, context: None, settings: Values::new() }
+    Query { text: text.into(), mode: None, limit: 6, context: None, settings: Values::new(), filters: Default::default() }
 }
 fn invoke(id: u64, action: &str) -> Invocation {
     Invocation { query_id: id, result_id: "answer".into(), action_id: action.into() }

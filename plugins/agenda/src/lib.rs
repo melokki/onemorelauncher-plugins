@@ -29,6 +29,8 @@ pub struct Event {
     pub order: i64,
     pub title: String,
     pub calendar: String,
+    #[cfg_attr(target_os = "macos", serde(default))]
+    pub calendar_id: String,
     pub time: String,
     pub status: EventStatus,
     pub attendees: Option<u32>,
@@ -71,7 +73,7 @@ impl CalendarError {
             Self::UnsupportedVersion => "Agenda requires macOS 14 or newer for native calendar access.",
             Self::ReadFailed => "Could not read the calendar. Reopen Agenda to retry.",
             Self::DecodeFailed => "Calendar data could not be decoded (Agenda adapter). Reopen Agenda to retry.",
-            Self::TooManyEvents => "More than 4096 events in the seven-day range. Calendar selection is not available yet.",
+            Self::TooManyEvents => "More than 4096 events in the seven-day range. Reduce the calendar data available to Agenda.",
             Self::UnsupportedPlatform => "Calendar access is not available on this platform yet.",
         }
     }
@@ -104,6 +106,7 @@ impl<P: CalendarProvider> Agenda<P> {
         self.permission_action = false;
         if query.mode.as_deref().is_some_and(|mode| mode != "schedule")
             || query.context.is_some() || !query.settings.is_empty()
+            || query.filters.keys().any(|id| id != "calendar")
         {
             return error(ErrorCode::InvalidRequest, "Unsupported Agenda mode, context or settings");
         }
@@ -195,7 +198,7 @@ mod tests {
     use std::{cell::Cell, rc::Rc};
 
     fn query(text: &str, limit: u16) -> Query {
-        Query { text: text.into(), mode: Some("schedule".into()), limit, context: None, settings: Default::default() }
+        Query { text: text.into(), mode: Some("schedule".into()), limit, context: None, settings: Default::default(), filters: Default::default() }
     }
 
     struct CountingProvider(Rc<Cell<u32>>);
@@ -227,6 +230,49 @@ mod tests {
             assert!(presentation.summary.unwrap().title.contains("Demo"));
         }
         assert_eq!(calls.get(), 1);
+    }
+
+    #[test]
+    fn calendar_filter_combines_with_search_and_keeps_snapshot_and_targets_scoped() {
+        let calls = Rc::new(Cell::new(0));
+        let mut agenda = Agenda::new(CountingProvider(calls.clone()));
+        let ResponseMessage::PresentedResults { presentation, .. } = agenda.query(1, &query("", MAX_RESULTS)) else { panic!("expected schedule"); };
+        let filter = &presentation.filters[0];
+        let personal = filter.options.iter().find(|option| option.label == "Personal (demo)").unwrap().id.clone();
+        let mut request = query("", MAX_RESULTS);
+        request.filters.insert("calendar".into(), personal.clone());
+        let ResponseMessage::PresentedResults { items, presentation } = agenda.query(2, &request) else { panic!("expected filtered schedule"); };
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].title, "Demo out of office");
+        assert_eq!(presentation.filters[0].selected, personal);
+        assert!(presentation.summary.unwrap().secondary.is_none());
+        assert!(items[0].preview.as_ref().unwrap().contains("Calendar: Personal (demo)"));
+        request.text = "stand-up".into();
+        let ResponseMessage::PresentedResults { items, presentation } = agenda.query(3, &request) else { panic!("expected empty schedule"); };
+        assert!(items.is_empty());
+        assert_eq!(presentation.filters[0].selected, personal);
+        assert_eq!(calls.get(), 1);
+        request.filters.insert("calendar".into(), "all".into());
+        let ResponseMessage::PresentedResults { items, .. } = agenda.query(4, &request) else { panic!("expected schedule"); };
+        assert_eq!(items.len(), 3);
+    }
+
+    #[test]
+    fn calendar_filters_distinguish_duplicate_display_names() {
+        let mut snapshot = DemoProvider.load().unwrap();
+        for event in &mut snapshot.events { event.calendar = "Calendar".into(); }
+        let (_, presentation, _) = presentation::schedule(&snapshot, &query("", MAX_RESULTS));
+        let options = &presentation.filters[0].options;
+        assert_eq!(options.len(), 3);
+        assert_ne!(options[1].label, options[2].label);
+        let mut request = query("", MAX_RESULTS);
+        request.filters.insert("calendar".into(), options[1].id.clone());
+        let (items, _, _) = presentation::schedule(&snapshot, &request);
+        assert_eq!(items.len(), 1);
+        request.filters.insert("calendar".into(), "missing".into());
+        let (items, presentation, _) = presentation::schedule(&snapshot, &request);
+        assert_eq!(items.len(), 7);
+        assert_eq!(presentation.filters[0].selected, "all");
     }
 
     #[test]

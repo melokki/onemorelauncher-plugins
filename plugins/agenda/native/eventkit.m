@@ -153,8 +153,9 @@ char *agenda_calendar_read(int *status) {
                 // Do not export raw invitation notes or locations.
                 NSString *title = event.title ?: @"";
                 NSString *name = event.calendar.title ?: @"";
+                NSString *calendarID = event.calendar.calendarIdentifier ?: @"";
                 // Reject oversized native payloads rather than silently dropping events.
-                if (title.length > 4096 || name.length > 4096) { *status = FAILED; return NULL; }
+                if (title.length > 4096 || name.length > 4096 || calendarID.length > 4096) { *status = FAILED; return NULL; }
                 NSUInteger count = event.attendees.count;
                 id attendees = count ? @((uint32_t)MIN(count, (NSUInteger)UINT32_MAX)) : (id)[NSNull null];
                 NSMutableArray<NSString *> *candidates = [NSMutableArray array];
@@ -170,7 +171,7 @@ char *agenda_calendar_read(int *status) {
                 [rows addObject:@{
                     @"day_key": [key stringFromDate:visible], @"day_label": dateLabel,
                     @"order": @(event.isAllDay ? INT64_MIN : (int64_t)a.timeIntervalSince1970),
-                    @"title": title, @"calendar": name, @"time": timeLabel,
+                    @"title": title, @"calendar": name, @"calendar_id": calendarID, @"time": timeLabel,
                     @"status": state, @"attendees": attendees, @"recurring": recurrence_flag(event.recurrenceRules.count),
                     @"meeting_candidates": candidates
                 }];

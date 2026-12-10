@@ -1,6 +1,6 @@
 use crate::{CalendarError, EventStatus, Snapshot};
 use oml_plugin_sdk::{
-    presentation::{Accessory, Group, Icon, ListPresentation, RowPresentation, StatusKind, Summary, SummaryItem, Tone},
+    presentation::{Accessory, Filter, FilterOption, Group, Icon, ListPresentation, RowPresentation, StatusKind, Summary, SummaryItem, Tone},
     protocol::{Action, Query, SearchResult},
 };
 use std::collections::BTreeMap;
@@ -59,6 +59,22 @@ pub(crate) fn unavailable(reason: CalendarError) -> Schedule {
 
 pub(crate) fn schedule(snapshot: &Snapshot, query: &Query) -> Schedule {
     let needle = query.text.trim().to_lowercase();
+    let calendar_key = |event: &crate::Event| if event.calendar_id.is_empty() { event.calendar.clone() } else { event.calendar_id.clone() };
+    let calendars: BTreeMap<_, _> = snapshot.events.iter().map(|event| (calendar_key(event), label(&event.calendar, 100, "Calendar"))).collect();
+    // Reserve one option for All calendars. Stable indices are scoped to this snapshot.
+    let options: Vec<_> = calendars.iter().take(63).enumerate().map(|(index, (key, name))| {
+        let duplicate = calendars.values().filter(|value| *value == name).count() > 1;
+        let display = if duplicate { format!("{name} ({})", index + 1) } else { name.clone() };
+        (key.clone(), FilterOption { id: format!("calendar-{index}"), label: display })
+    }).collect();
+    let selected = query.filters.get("calendar").and_then(|id| options.iter().find(|(_, option)| &option.id == id));
+    let matches_calendar = |event: &crate::Event| selected.is_none_or(|(key, _)| calendar_key(event).as_str() == key.as_str());
+    let filters = if options.is_empty() { Vec::new() } else {
+        vec![Filter { id: "calendar".into(), label: "Calendar".into(),
+            selected: selected.map_or_else(|| "all".into(), |(_, option)| option.id.clone()),
+            options: std::iter::once(FilterOption { id: "all".into(), label: "All calendars".into() })
+                .chain(options.iter().map(|(_, option)| option.clone())).collect() }]
+    };
     let mut items = Vec::new();
     let mut rows = Vec::new();
     let mut groups: Vec<Group> = Vec::new();
@@ -66,9 +82,10 @@ pub(crate) fn schedule(snapshot: &Snapshot, query: &Query) -> Schedule {
     let mut previous_day = None;
     let mut matched = 0;
     // The next timed event is independent of the current text filter.
-    let next = snapshot.events.iter().find(|event| event.status == EventStatus::Current && event.time != "All day")
-        .or_else(|| snapshot.events.iter().find(|event| event.status == EventStatus::Upcoming && event.time != "All day"));
+    let next = snapshot.events.iter().find(|event| matches_calendar(event) && event.status == EventStatus::Current && event.time != "All day")
+        .or_else(|| snapshot.events.iter().find(|event| matches_calendar(event) && event.status == EventStatus::Upcoming && event.time != "All day"));
     for (index, event) in snapshot.events.iter().enumerate() {
+        if !matches_calendar(event) { continue; }
         if !needle.is_empty()
             && ![&event.title, &event.calendar, &event.day_label, &event.time]
                 .iter()
@@ -140,14 +157,17 @@ pub(crate) fn schedule(snapshot: &Snapshot, query: &Query) -> Schedule {
         targets.insert(id.clone(), EventActions {
             details: format!("{demo_prefix}{title}\n{day} · {time}\n{calendar}"), meeting, joinable,
         });
-        let mut detail = format!("{day} · {time} · {calendar}");
-        if let Some(count) = event.attendees { detail.push_str(&format!(" · {count} attendees")); }
-        if event.recurring { detail.push_str(" · Recurring"); }
+        let mut detail = format!("Date: {day}\nTime: {time}\nCalendar: {calendar}\nStatus: {}", match event.status {
+            EventStatus::Past => "Past", EventStatus::Current => "In progress", EventStatus::Upcoming => "Upcoming",
+        });
+        if let Some(count) = event.attendees { detail.push_str(&format!("\nAttendees: {count}")); }
+        if event.recurring { detail.push_str("\nRecurring event"); }
+        if let Some(meeting) = &event.meeting && !snapshot.demo { detail.push_str(&format!("\nMeeting: {}", meeting.provider().name())); }
         items.push(SearchResult {
             id,
             title,
             subtitle: Some(calendar),
-            preview: Some(label(&detail, 512, "Event details unavailable")),
+            preview: Some(detail),
             actions,
         });
     }
@@ -169,7 +189,7 @@ pub(crate) fn schedule(snapshot: &Snapshot, query: &Query) -> Schedule {
         }),
         groups,
         rows,
-        filters: Vec::new(),
+        filters,
         status: None,
     };
     (items, presentation, targets)

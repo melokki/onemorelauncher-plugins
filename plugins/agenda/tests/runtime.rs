@@ -37,7 +37,7 @@ impl Drop for Fixture {
 
 #[cfg(any(feature = "demo-calendar", not(target_os = "macos")))]
 fn query(text: &str) -> Query {
-    Query { text: text.into(), mode: Some("schedule".into()), limit: 64, context: None, settings: Default::default() }
+    Query { text: text.into(), mode: Some("schedule".into()), limit: 64, context: None, settings: Default::default(), filters: Default::default() }
 }
 
 #[cfg(all(not(feature = "demo-calendar"), not(target_os = "macos")))]
