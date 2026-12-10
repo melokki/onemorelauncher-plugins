@@ -52,7 +52,7 @@ pub(crate) fn load() -> Result<Snapshot, CalendarError> {
     let json = json.ok_or(CalendarError::ReadFailed)?;
     // SAFETY: buffer is owned by NativeJson and lives throughout decoding.
     let bytes = unsafe { CStr::from_ptr(json.0.as_ptr()) }.to_bytes();
-    let events: Vec<Event> = serde_json::from_slice(bytes).map_err(|_| CalendarError::ReadFailed)?;
+    let events: Vec<Event> = serde_json::from_slice(bytes).map_err(|_| CalendarError::DecodeFailed)?;
     check_access()?;
     Ok(Snapshot { events, demo: false })
 }

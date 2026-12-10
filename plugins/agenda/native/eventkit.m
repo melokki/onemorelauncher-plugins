@@ -82,6 +82,12 @@ static void append_candidates(NSMutableArray<NSString *> *candidates, NSRegularE
         }];
 }
 
+// Relational expressions in Objective-C have C int type. Boxing one
+// directly produces an NSNumber integer, not a JSON boolean.
+static NSNumber *recurrence_flag(NSUInteger rule_count) {
+    return rule_count > 0 ? @YES : @NO;
+}
+
 // Return a malloc-owned, NUL-terminated UTF-8 JSON array, or NULL on error.
 // This function never requests permission; it is called only from a query.
 char *agenda_calendar_read(int *status) {
@@ -165,7 +171,7 @@ char *agenda_calendar_read(int *status) {
                     @"day_key": [key stringFromDate:visible], @"day_label": dateLabel,
                     @"order": @(event.isAllDay ? INT64_MIN : (int64_t)a.timeIntervalSince1970),
                     @"title": title, @"calendar": name, @"time": timeLabel,
-                    @"status": state, @"attendees": attendees, @"recurring": @(event.recurrenceRules.count > 0),
+                    @"status": state, @"attendees": attendees, @"recurring": recurrence_flag(event.recurrenceRules.count),
                     @"meeting_candidates": candidates
                 }];
             }

@@ -52,6 +52,7 @@ pub enum CalendarError {
     WriteOnly,
     UnsupportedVersion,
     ReadFailed,
+    DecodeFailed,
     TooManyEvents,
     UnsupportedPlatform,
 }
@@ -69,6 +70,7 @@ impl CalendarError {
             Self::WriteOnly => "Reading events requires full calendar access. Select Allow calendar access.",
             Self::UnsupportedVersion => "Agenda requires macOS 14 or newer for native calendar access.",
             Self::ReadFailed => "Could not read the calendar. Reopen Agenda to retry.",
+            Self::DecodeFailed => "Calendar data could not be decoded (Agenda adapter). Reopen Agenda to retry.",
             Self::TooManyEvents => "More than 4096 events in the seven-day range. Calendar selection is not available yet.",
             Self::UnsupportedPlatform => "Calendar access is not available on this platform yet.",
         }
