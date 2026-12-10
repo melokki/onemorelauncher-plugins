@@ -1,0 +1,18 @@
+[package]
+name = "oml-plugin-agenda"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[features]
+# Local development only. Never enable when packaging the real plugin.
+demo-calendar = []
+
+[dependencies]
+oml-plugin-sdk.workspace = true
+
+[dev-dependencies]
+oml-plugin-runtime.workspace = true
+
+[lints]
+workspace = true

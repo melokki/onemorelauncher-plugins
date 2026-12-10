@@ -32,8 +32,11 @@ jobs:
       - name: Format, check, test and build
         working-directory: one-more-launcher-plugins
         run: |
-          cargo fmt -p oml-plugin-calculator -- --check
+          cargo fmt -p oml-plugin-calculator -p oml-plugin-agenda -- --check
           cargo check --workspace --all-targets --locked
           cargo test --workspace --locked
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo build --release --locked -p oml-plugin-calculator
+          cargo build --release --locked -p oml-plugin-agenda
+          cargo test --locked -p oml-plugin-agenda --features demo-calendar
+          cargo clippy --locked -p oml-plugin-agenda --all-targets --features demo-calendar -- -D warnings

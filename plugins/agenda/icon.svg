@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>One More Launcher Agenda</title>
+  <rect x="9" y="9" width="110" height="110" rx="22" fill="#252d33" stroke="#485159" stroke-width="2"/>
+  <rect x="28" y="34" width="72" height="65" rx="9" fill="#171b1e" stroke="#ff9a66" stroke-width="4"/>
+  <path d="M28 52H100M45 25V41M83 25V41" fill="none" stroke="#ff9a66" stroke-width="5" stroke-linecap="round"/>
+  <g fill="#9aa4ac">
+    <circle cx="45" cy="65" r="3"/><rect x="54" y="63" width="31" height="4" rx="2"/>
+    <circle cx="45" cy="87" r="3"/><rect x="54" y="85" width="24" height="4" rx="2"/>
+  </g>
+  <circle cx="45" cy="76" r="3" fill="#ff9a66"/><rect x="54" y="74" width="37" height="4" rx="2" fill="#ff9a66"/>
+</svg>

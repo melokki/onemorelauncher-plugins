@@ -1,0 +1,21 @@
+(
+    id: "org.onemorelauncher.agenda",
+    name: "Agenda",
+    version: "0.1.0",
+    publisher: "One More Launcher",
+    description: "Browse your calendar schedule locally.",
+    protocol: 1,
+    executable: "oml-plugin-agenda",
+    lifecycle: Session,
+    capabilities: [ClipboardWrite],
+    activation: [Explicit],
+    commands: [
+        (
+            id: "schedule",
+            title: "Open Agenda",
+            description: "View your calendar schedule.",
+            mode: "schedule",
+            global_shortcut: true,
+        ),
+    ],
+)

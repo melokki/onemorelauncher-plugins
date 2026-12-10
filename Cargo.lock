@@ -55,6 +55,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oml-plugin-agenda"
+version = "0.1.0"
+dependencies = [
+ "oml-plugin-runtime",
+ "oml-plugin-sdk",
+]
+
+[[package]]
 name = "oml-plugin-calculator"
 version = "0.1.2"
 dependencies = [
