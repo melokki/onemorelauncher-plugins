@@ -42,6 +42,25 @@ int main(void) {
     g_assert_cmpstr(json_object_get_string_member(second, "day_key"), ==, "2026-12-11");
     g_assert_cmpstr(json_object_get_string_member(second, "time"), ==, "All day");
     g_assert_false(json_object_get_boolean_member(second, "recurring"));
+    json_node_free(root); g_object_unref(s.json);
+    // Monthly read: clipped multi-day span and exclusive midnight end.
+    s.json = json_builder_new(); s.month_only = TRUE; s.count = 0;
+    ICalComponent *span = i_cal_component_new_from_string(
+        "BEGIN:VEVENT\r\nUID:span\r\nDTSTART;VALUE=DATE:20261209\r\nDTEND;VALUE=DATE:20261212\r\n"
+        "SUMMARY:Private title\r\nDESCRIPTION:Private notes\r\nEND:VEVENT\r\n");
+    ICalTime *start = i_cal_component_get_dtstart(span);
+    ICalTime *end = i_cal_component_get_dtend(span);
+    json_builder_begin_array(s.json);
+    g_assert_true(instance(span, start, end, &s, NULL, NULL));
+    json_builder_end_array(s.json);
+    root = json_builder_get_root(s.json);
+    JsonObject *month = json_array_get_object_element(json_node_get_array(root), 0);
+    g_assert_cmpstr(json_object_get_string_member(month, "first"), ==, "2026-12-10");
+    g_assert_cmpstr(json_object_get_string_member(month, "last"), ==, "2026-12-11");
+    g_assert_true(json_object_get_boolean_member(month, "all_day"));
+    g_assert_false(json_object_has_member(month, "title"));
+    g_assert_false(json_object_has_member(month, "meeting_candidates"));
+    g_object_unref(start); g_object_unref(end); g_object_unref(span);
     json_node_free(root); g_object_unref(s.json); g_regex_unref(s.links);
     g_date_time_unref(s.today); g_date_time_unref(s.tomorrow); g_date_time_unref(s.end); g_date_time_unref(s.now);
     g_print("Agenda EDS synthetic normalization passed\n");

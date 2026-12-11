@@ -22,7 +22,19 @@ int main(void) {
             fputs("Calendar colour must be bounded sRGB or null.\n", stderr);
             return 1;
         }
-        puts("EventKit recurrence and colour JSON regression tests passed.");
+        NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+        calendar.timeZone = [NSTimeZone timeZoneWithName:@"Europe/Bucharest"];
+        NSDateComponents *date = [[NSDateComponents alloc] init];
+        date.year = 2026; date.month = 3; date.day = 28;
+        NSDate *first = [calendar dateFromComponents:date];
+        NSDate *end = [calendar dateByAddingUnit:NSCalendarUnitDay value:2 toDate:first options:0];
+        NSDate *last = last_visible_day(calendar, first, end);
+        if ([calendar component:NSCalendarUnitDay fromDate:last] != 29 ||
+            ![last_visible_day(calendar, first, first) isEqualToDate:first]) {
+            fputs("Exclusive midnight end must not mark the following day.\n", stderr);
+            return 1;
+        }
+        puts("EventKit recurrence, colour and date-span regression tests passed.");
         return 0;
     }
 }

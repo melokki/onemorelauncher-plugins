@@ -114,9 +114,9 @@ fn settings_query_through_runtime_has_no_action_targets() {
     session.shutdown().unwrap();
 }
 
-#[cfg(agenda_local_date)]
+#[cfg(all(agenda_local_date, any(feature = "demo-calendar", all(target_os = "linux", not(agenda_eds)))))]
 #[test]
-fn monthly_calendar_pages_and_selects_without_calendar_access() {
+fn monthly_calendar_pages_and_selects_without_live_calendar_access() {
     let fixture = Fixture::new();
     let cancel = Cancellation::default();
     let mut session = fixture.start(vec![]);

@@ -3,14 +3,15 @@ use oml_plugin_sdk::{
     presentation::{GridCell, GridControl, GridControlKind, GridPresentation, ListPresentation, Summary, Tone},
     protocol::{Action, SearchResult},
 };
-use std::collections::BTreeMap;
+use crate::{CalendarError, MonthEvents, preferences::Preferences, providers::CalendarProvider};
+use std::{collections::{BTreeMap, VecDeque}, time::{Duration, Instant}};
 
 const MONTHS: [&str; 12] = [
     "January", "February", "March", "April", "May", "June", "July", "August",
     "September", "October", "November", "December",
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Date {
     year: u32,
     month: u32,
@@ -96,7 +97,12 @@ fn add_target(view: &mut MonthView, id: String, title: String, action_id: &'stat
     view.actions.insert(id, GridAction { action_id, query });
 }
 
-pub(crate) fn render(date: Date, today: Date) -> MonthView {
+#[cfg(test)]
+fn render(date: Date, today: Date) -> MonthView {
+    render_with_indicators(date, today, Err(&CalendarError::UnsupportedPlatform))
+}
+
+pub(crate) fn render_with_indicators(date: Date, today: Date, indicators: Result<&MonthIndicators, &CalendarError>) -> MonthView {
     let mut view = MonthView { items: Vec::new(), presentation: ListPresentation::default(), actions: BTreeMap::new() };
     let first = date.first_weekday();
     let days = month_days(date.year, date.month);
@@ -118,7 +124,7 @@ pub(crate) fn render(date: Date, today: Date) -> MonthView {
         let id = format!("day-{}", cell.key());
         add_target(&mut view, id.clone(), format!("{} {} {}", day, date.month_name(), date.year),
             "select-date", "Select date", cell.key());
-        GridCell { label: day.to_string(), result_id: Some(id), tone, highlighted: cell == today, markers: Vec::new() }
+        GridCell { label: day.to_string(), result_id: Some(id), tone, highlighted: cell == today, markers: indicators.ok().map_or_else(Vec::new, |data| data.days.get(&day).cloned().unwrap_or_default()) }
     }).collect();
     let mut controls = Vec::new();
     for (kind, id, label, delta) in [
@@ -136,12 +142,114 @@ pub(crate) fn render(date: Date, today: Date) -> MonthView {
     controls.push(GridControl { kind: GridControlKind::Reset, result_id: "today".into() });
     view.presentation = ListPresentation {
         summary: Some(Summary { title: format!("{} {}", date.month_name(), date.year),
-            subtitle: Some(format!("{} {} {} · PgUp / PgDn", date.day, date.month_name(), date.year)), secondary: None }),
+            subtitle: Some(match indicators {
+                Ok(data) if data.demo => "Demo calendar · Fictional event dots".into(),
+                Ok(_) => format!("{} {} {} · PgUp / PgDn", date.day, date.month_name(), date.year),
+                Err(CalendarError::Denied | CalendarError::NotDetermined | CalendarError::Restricted | CalendarError::WriteOnly) => "Calendar access required for event dots".into(),
+                Err(_) => "Event dots unavailable".into(),
+            }), secondary: None }),
         preferred_result: Some(format!("day-{}", date.key())),
         grid: Some(GridPresentation { columns: 7, headings: ["M", "T", "W", "T", "F", "S", "S"].into_iter().map(str::to_owned).collect(), cells, controls }),
         ..Default::default()
     };
     view
+}
+
+const CACHE_MONTHS: usize = 6;
+const CACHE_TTL: Duration = Duration::from_secs(60);
+const FALLBACK_COLOR: [u8; 3] = [230, 145, 85];
+
+#[derive(Debug, Default)]
+pub(crate) struct MonthIndicators {
+    days: BTreeMap<u32, Vec<[u8; 3]>>,
+    demo: bool,
+}
+
+impl MonthIndicators {
+    fn from_events(date: Date, events: MonthEvents, preferences: &Preferences) -> Result<Self, CalendarError> {
+        if events.spans.len() > 4096 || events.calendars.len() > 4096 {
+            return Err(CalendarError::TooManyEvents);
+        }
+        let names: BTreeMap<_, _> = events.calendars.iter()
+            .filter(|calendar| crate::presentation::selectable_id(&calendar.id))
+            .map(|calendar| (calendar.id.as_str(), crate::presentation::label(&calendar.name, 100, "Calendar")))
+            .collect();
+        let selected = if let Some(id) = preferences.default_calendar.strip_prefix("id:") {
+            names.keys().take(63).copied().find(|key| *key == id)
+        } else if preferences.default_calendar.is_empty() {
+            None
+        } else {
+            let mut matching = names.iter().filter(|(_, name)| *name == &preferences.default_calendar);
+            let first = matching.next().map(|(key, _)| *key);
+            if matching.next().is_none() { first.filter(|key| names.keys().take(63).any(|id| id == key)) } else { None }
+        };
+        let first = Date { day: 1, ..date };
+        let last = Date { day: month_days(date.year, date.month), ..date };
+        let mut per_day: BTreeMap<u32, BTreeMap<&str, [u8; 3]>> = BTreeMap::new();
+        for span in &events.spans {
+            let start = Date::parse(&span.first).ok_or(CalendarError::DecodeFailed)?;
+            let end = Date::parse(&span.last).ok_or(CalendarError::DecodeFailed)?;
+            if end < start || span.calendar_id.is_empty() { return Err(CalendarError::DecodeFailed); }
+            if (!preferences.show_all_day && span.all_day) || (!preferences.show_past && span.past)
+                || selected.is_some_and(|id| id != span.calendar_id.as_str()) || start > last || end < first {
+                continue;
+            }
+            let color = crate::presentation::calendar_rgb(span.calendar_color.as_deref()).unwrap_or(FALLBACK_COLOR);
+            for day in start.max(first).day..=end.min(last).day {
+                per_day.entry(day).or_default().entry(span.calendar_id.as_str()).or_insert(color);
+            }
+        }
+        Ok(Self { days: per_day.into_iter().map(|(day, colors)| (day, colors.into_values().take(3).collect())).collect(), demo: events.demo })
+    }
+}
+
+struct CachedMonth {
+    month: Date,
+    loaded: Instant,
+    indicators: MonthIndicators,
+}
+
+#[derive(Default)]
+pub(crate) struct MonthCache {
+    entries: VecDeque<CachedMonth>,
+    scope: Option<(Date, Preferences)>,
+}
+
+impl MonthCache {
+    pub(crate) fn get(&mut self, provider: &mut impl CalendarProvider, date: Date, today: Date, preferences: &Preferences) -> Result<&MonthIndicators, CalendarError> {
+        // Never consult cached data after authorization is revoked. EDS cannot
+        // check per-account access separately, so its successful cache is short-lived.
+        if let Err(reason) = provider.check_access() {
+            self.entries.clear();
+            return Err(reason);
+        }
+        if self.scope.as_ref().is_none_or(|(day, saved)| *day != today || saved != preferences) {
+            self.entries.clear();
+            self.scope = Some((today, preferences.clone()));
+        }
+        self.entries.retain(|entry| entry.loaded.elapsed() < CACHE_TTL);
+        let month = Date { day: 1, ..date };
+        let entry = if let Some(index) = self.entries.iter().position(|entry| entry.month == month) {
+            self.entries.remove(index).expect("located cached month")
+        } else {
+            let events = match provider.load_month(date.year, date.month) {
+                Ok(events) => events,
+                Err(reason) => { self.entries.clear(); return Err(reason); }
+            };
+            if let Err(reason) = provider.check_access() {
+                self.entries.clear();
+                return Err(reason);
+            }
+            let indicators = match MonthIndicators::from_events(date, events, preferences) {
+                Ok(indicators) => indicators,
+                Err(reason) => { self.entries.clear(); return Err(reason); }
+            };
+            CachedMonth { month, loaded: Instant::now(), indicators }
+        };
+        self.entries.push_front(entry);
+        self.entries.truncate(CACHE_MONTHS);
+        Ok(&self.entries.front().expect("cached month").indicators)
+    }
 }
 
 #[cfg(test)]
@@ -199,4 +307,84 @@ mod tests {
         assert_eq!(view.actions["next-month"].query, "2027-01-11");
         assert_eq!(view.actions["today"].query, "");
     }
+
+    fn span(first: &str, last: &str, id: &str, color: &str) -> crate::MonthSpan {
+        crate::MonthSpan { first: first.into(), last: last.into(), calendar_id: id.into(),
+            calendar_color: Some(color.into()), all_day: false, past: false }
+    }
+
+    #[test]
+    fn markers_clip_spans_and_count_distinct_calendars() {
+        let spans = vec![span("2026-11-29", "2026-12-03", "a", "#010203"),
+            span("2026-12-02", "2026-12-02", "a", "#010203"),
+            span("2026-12-02", "2026-12-02", "b", "#040506"),
+            span("2026-12-02", "2026-12-02", "c", "#070809"),
+            span("2026-12-02", "2026-12-02", "d", "#101112"),
+            span("2026-12-31", "2027-01-03", "b", "invalid")];
+        let data = MonthIndicators::from_events(date("2026-12-11"), MonthEvents { spans, calendars: vec![], demo: false }, &Preferences::default()).unwrap();
+        assert_eq!(data.days[&1], [[1, 2, 3]]);
+        assert_eq!(data.days[&2], [[1, 2, 3], [4, 5, 6], [7, 8, 9]]);
+        assert_eq!(data.days[&3], [[1, 2, 3]]);
+        assert!(!data.days.contains_key(&4));
+        assert_eq!(data.days[&31], [FALLBACK_COLOR]);
+        let view = render_with_indicators(date("2026-12-11"), date("2026-12-11"), Ok(&data));
+        view.presentation.validate(&view.items).unwrap();
+        let grid = view.presentation.grid.unwrap();
+        assert_eq!(grid.cells[2].markers.len(), 3);
+        assert!(grid.cells.iter().filter(|cell| cell.result_id.is_none()).all(|cell| cell.markers.is_empty()));
+    }
+
+    #[test]
+    fn markers_respect_visibility_and_saved_calendar() {
+        let mut past = span("2026-12-01", "2026-12-01", "work", "#010203");
+        past.past = true;
+        let mut all_day = span("2026-12-02", "2026-12-02", "work", "#010203");
+        all_day.all_day = true;
+        let events = MonthEvents { spans: vec![past, all_day,
+            span("2026-12-03", "2026-12-03", "work", "#010203"),
+            span("2026-12-04", "2026-12-04", "personal", "#040506")],
+            calendars: ["work", "personal"].into_iter().map(|id| crate::CalendarIdentity { id: id.into(), name: id.into(), source: None }).collect(), demo: false };
+        let preferences = Preferences { show_past: false, show_all_day: false, default_calendar: "id:work".into(), ..Default::default() };
+        let data = MonthIndicators::from_events(date("2026-12-11"), events, &preferences).unwrap();
+        assert_eq!(data.days, BTreeMap::from([(3, vec![[1, 2, 3]])]));
+    }
+
+    #[test]
+    fn cache_is_bounded_and_revocation_clears_dots() {
+        struct Provider { calls: usize, allowed: bool }
+        impl CalendarProvider for Provider {
+            fn check_access(&self) -> Result<(), CalendarError> {
+                if self.allowed { Ok(()) } else { Err(CalendarError::Denied) }
+            }
+            fn load(&mut self, _: u8) -> Result<crate::Snapshot, CalendarError> { panic!("no full snapshot") }
+            fn load_month(&mut self, year: u32, month: u32) -> Result<MonthEvents, CalendarError> {
+                self.calls += 1;
+                crate::providers::DemoProvider.load_month(year, month)
+            }
+        }
+        let mut cache = MonthCache::default();
+        let mut provider = Provider { calls: 0, allowed: true };
+        let today = date("2026-12-11");
+        let preferences = Preferences::default();
+        assert!(cache.get(&mut provider, today, today, &preferences).unwrap().demo);
+        cache.get(&mut provider, date("2026-12-30"), today, &preferences).unwrap();
+        assert_eq!(provider.calls, 1);
+        for delta in 1..=6 {
+            cache.get(&mut provider, today.shift_month(delta).unwrap(), today, &preferences).unwrap();
+        }
+        assert_eq!(cache.entries.len(), CACHE_MONTHS);
+        cache.get(&mut provider, today, today, &preferences).unwrap();
+        assert_eq!(provider.calls, 8);
+        cache.entries.front_mut().unwrap().loaded -= CACHE_TTL;
+        cache.get(&mut provider, today, today, &preferences).unwrap();
+        assert_eq!(provider.calls, 9);
+        let changed = Preferences { show_all_day: false, ..preferences.clone() };
+        cache.get(&mut provider, today, today, &changed).unwrap();
+        assert_eq!(provider.calls, 10);
+        provider.allowed = false;
+        assert!(matches!(cache.get(&mut provider, today, today, &changed), Err(CalendarError::Denied)));
+        assert!(cache.entries.is_empty());
+        assert_eq!(provider.calls, 10);
+    }
+
 }

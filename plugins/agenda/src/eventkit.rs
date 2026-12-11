@@ -1,13 +1,14 @@
 //! Narrow, macOS-only C ABI. Allocation and deallocation use the same adapter.
 #![allow(unsafe_code)]
 
-use crate::{CalendarError, CalendarIdentity, Snapshot};
+use crate::{CalendarError, CalendarIdentity, MonthEvents, Snapshot};
 use std::{ffi::{CStr, c_char, c_int}, ptr::NonNull};
 
 unsafe extern "C" {
     fn agenda_calendar_status() -> c_int;
     fn agenda_calendar_authorize() -> c_int;
     fn agenda_calendar_read(status: *mut c_int, days: c_int) -> *mut c_char;
+    fn agenda_calendar_month(status: *mut c_int, year: c_int, month: c_int) -> *mut c_char;
     fn agenda_calendar_list(status: *mut c_int) -> *mut c_char;
     fn agenda_calendar_free(data: *mut c_char);
 }
@@ -56,6 +57,22 @@ pub(crate) fn load(days: u8) -> Result<Snapshot, CalendarError> {
     let snapshot: Snapshot = serde_json::from_slice(bytes).map_err(|_| CalendarError::DecodeFailed)?;
     check_access()?;
     Ok(snapshot)
+}
+
+pub(crate) fn load_month(year: u32, month: u32) -> Result<MonthEvents, CalendarError> {
+    let year = c_int::try_from(year).map_err(|_| CalendarError::ReadFailed)?;
+    let month = c_int::try_from(month).map_err(|_| CalendarError::ReadFailed)?;
+    let mut code = 0;
+    // SAFETY: valid status pointer; returned buffer is owned and NUL-terminated.
+    let raw = unsafe { agenda_calendar_month(&mut code, year, month) };
+    let json = NonNull::new(raw).map(NativeJson);
+    status(code)?;
+    let json = json.ok_or(CalendarError::ReadFailed)?;
+    // SAFETY: NativeJson owns the buffer throughout decoding.
+    let bytes = unsafe { CStr::from_ptr(json.0.as_ptr()) }.to_bytes();
+    let events = serde_json::from_slice(bytes).map_err(|_| CalendarError::DecodeFailed)?;
+    check_access()?;
+    Ok(events)
 }
 
 pub(crate) fn catalogue() -> Result<Vec<CalendarIdentity>, CalendarError> {

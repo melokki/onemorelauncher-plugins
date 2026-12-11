@@ -1,11 +1,14 @@
 //! OS adapters belong to the plugin, never the launcher.
-use crate::{CalendarError, CalendarIdentity, Snapshot};
+use crate::{CalendarError, CalendarIdentity, MonthEvents, Snapshot};
 
 pub trait CalendarProvider {
     fn check_access(&self) -> Result<(), CalendarError> { Ok(()) }
     fn request_access(&mut self) -> Result<(), CalendarError> { Err(CalendarError::UnsupportedPlatform) }
     fn open_settings(&mut self) -> Result<(), CalendarError> { Err(CalendarError::UnsupportedPlatform) }
     fn load(&mut self, days: u8) -> Result<Snapshot, CalendarError>;
+    fn load_month(&mut self, _year: u32, _month: u32) -> Result<MonthEvents, CalendarError> {
+        Err(CalendarError::UnsupportedPlatform)
+    }
     fn catalogue(&mut self, days: u8) -> Result<(Vec<CalendarIdentity>, bool), CalendarError> {
         let snapshot = self.load(days)?;
         let calendars = crate::presentation::calendar_names(&snapshot).into_iter().map(|(id, name)| CalendarIdentity { id, name, source: None }).collect();
@@ -37,6 +40,17 @@ impl CalendarProvider for NativeProvider {
         { let _ = days; Err(CalendarError::LinuxDependenciesMissing) }
         #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         { let _ = days; Err(CalendarError::UnsupportedPlatform) }
+    }
+
+    fn load_month(&mut self, year: u32, month: u32) -> Result<MonthEvents, CalendarError> {
+        #[cfg(target_os = "macos")]
+        { crate::eventkit::load_month(year, month) }
+        #[cfg(agenda_eds)]
+        { crate::eds::load_month(year, month) }
+        #[cfg(all(target_os = "linux", not(agenda_eds)))]
+        { let _ = (year, month); Err(CalendarError::LinuxDependenciesMissing) }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        { let _ = (year, month); Err(CalendarError::UnsupportedPlatform) }
     }
 
     fn catalogue(&mut self, _days: u8) -> Result<(Vec<CalendarIdentity>, bool), CalendarError> {
@@ -96,6 +110,19 @@ pub struct DemoProvider;
 
 #[cfg(any(test, feature = "demo-calendar"))]
 impl CalendarProvider for DemoProvider {
+    fn load_month(&mut self, year: u32, month: u32) -> Result<MonthEvents, CalendarError> {
+        let spans = [(2, 4, "Work (demo)", "#e69155", false), (4, 5, "Personal (demo)", "#7fa8d5", true)]
+            .into_iter().map(|(first, last, id, color, all_day)| crate::MonthSpan {
+                first: format!("{year:04}-{month:02}-{first:02}"),
+                last: format!("{year:04}-{month:02}-{last:02}"), calendar_id: id.into(),
+                calendar_color: Some(color.into()), all_day, past: false,
+            }).collect();
+        let calendars = ["Work (demo)", "Personal (demo)"].into_iter().map(|id| CalendarIdentity {
+            id: id.into(), name: id.into(), source: None,
+        }).collect();
+        Ok(MonthEvents { spans, calendars, demo: true })
+    }
+
     fn load(&mut self, days: u8) -> Result<Snapshot, CalendarError> {
         use crate::{Event, EventStatus};
         let events = [

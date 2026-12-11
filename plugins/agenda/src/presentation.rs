@@ -15,7 +15,7 @@ type Schedule = (Vec<SearchResult>, ListPresentation, BTreeMap<String, EventActi
 
 // Native calendars may contain control characters, empty strings or very long
 // labels. Normalize before creating bounded host presentation strings.
-fn label(value: &str, max: usize, fallback: &str) -> String {
+pub(crate) fn label(value: &str, max: usize, fallback: &str) -> String {
     let mut result = String::new();
     for ch in value.trim().chars() {
         let ch = if ch.is_control() { ' ' } else { ch };
@@ -57,7 +57,7 @@ pub(crate) fn unavailable(reason: CalendarError) -> Schedule {
     )
 }
 
-fn selectable_id(id: &str) -> bool {
+pub(crate) fn selectable_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 253 && id.trim() == id && !id.chars().any(char::is_control)
 }
 
@@ -111,7 +111,7 @@ pub(crate) fn settings_info(available: Result<(Vec<crate::CalendarIdentity>, boo
     ListPresentation { settings_info: Some(info), ..Default::default() }
 }
 
-fn calendar_rgb(value: Option<&str>) -> Option<[u8; 3]> {
+pub(crate) fn calendar_rgb(value: Option<&str>) -> Option<[u8; 3]> {
     let hex = value?.strip_prefix('#')?;
     if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) { return None; }
     let rgb = u32::from_str_radix(hex, 16).ok()?;

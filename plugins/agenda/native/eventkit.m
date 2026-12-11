@@ -234,4 +234,64 @@ char *agenda_calendar_read(int *status, int days) {
     }
 }
 
+// End is exclusive. A zero-duration event still marks its own day.
+static NSDate *last_visible_day(NSCalendar *calendar, NSDate *first, NSDate *end) {
+    if ([end compare:first] == NSOrderedDescending && [end isEqualToDate:[calendar startOfDayForDate:end]]) {
+        return [end dateByAddingTimeInterval:-1];
+    }
+    return end;
+}
+
+// A separate month-range query retains no titles, attendees or invitation links.
+char *agenda_calendar_month(int *status, int year, int month) {
+    @autoreleasepool {
+        *status = agenda_calendar_status();
+        if (*status != OK) return NULL;
+        if (year < 1 || year > 9999 || month < 1 || month > 12 || (year == 9999 && month == 12)) {
+            *status = FAILED; return NULL;
+        }
+        NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+        calendar.timeZone = [NSTimeZone localTimeZone];
+        NSDateComponents *components = [[NSDateComponents alloc] init];
+        components.year = year; components.month = month; components.day = 1;
+        NSDate *anchor = [calendar dateFromComponents:components];
+        NSDate *start = anchor ? [calendar startOfDayForDate:anchor] : nil;
+        NSDate *end = start ? [calendar dateByAddingUnit:NSCalendarUnitMonth value:1 toDate:start options:0] : nil;
+        if (!start || !end) { *status = FAILED; return NULL; }
+        // Normalize the next month's boundary independently (DST at midnight).
+        end = [calendar startOfDayForDate:end];
+        EKEventStore *store = [[EKEventStore alloc] init];
+        NSArray *calendars = calendar_catalogue(store);
+        NSArray<EKEvent *> *events = [store eventsMatchingPredicate:
+            [store predicateForEventsWithStartDate:start endDate:end calendars:nil]];
+        if (!calendars || !events) { *status = FAILED; return NULL; }
+        if (events.count > 4096) { *status = TOO_MANY; return NULL; }
+        NSDateFormatter *key = [[NSDateFormatter alloc] init];
+        key.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+        key.calendar = calendar; key.timeZone = calendar.timeZone; key.dateFormat = @"yyyy-MM-dd";
+        NSDate *now = [NSDate date];
+        NSMutableArray *spans = [NSMutableArray arrayWithCapacity:events.count];
+        NSUInteger bytes = 0;
+        for (EKEvent *event in events) {
+            @autoreleasepool {
+                NSDate *a = event.startDate, *b = event.endDate;
+                if (!a || !b || [b compare:a] == NSOrderedAscending || event.status == EKEventStatusCanceled ||
+                    [a compare:end] != NSOrderedAscending || ([a compare:start] == NSOrderedAscending && [b compare:start] != NSOrderedDescending)) continue;
+                NSDate *first = [a compare:start] == NSOrderedAscending ? start : a;
+                NSDate *last = [b compare:end] == NSOrderedDescending ? end : b;
+                last = last_visible_day(calendar, first, last);
+                NSString *identifier = event.calendar.calendarIdentifier;
+                if (!identifier.length || identifier.length > 4096) { *status = FAILED; return NULL; }
+                bytes += [identifier lengthOfBytesUsingEncoding:NSUTF8StringEncoding] + 128;
+                if (bytes > 8 * 1024 * 1024) { *status = FAILED; return NULL; }
+                [spans addObject:@{ @"first": [key stringFromDate:first], @"last": [key stringFromDate:last],
+                    @"calendar_id": identifier, @"calendar_color": calendar_color(event.calendar.color),
+                    @"all_day": event.isAllDay ? @YES : @NO,
+                    @"past": [b compare:now] != NSOrderedDescending ? @YES : @NO }];
+            }
+        }
+        return encode_json(@{ @"spans": spans, @"calendars": calendars }, status);
+    }
+}
+
 void agenda_calendar_free(char *data) { free(data); }

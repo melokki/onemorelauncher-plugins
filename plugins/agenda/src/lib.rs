@@ -127,6 +127,29 @@ impl CalendarError {
     }
 }
 
+/// Minimal native metadata for monthly indicators; dates are inclusive local civil days.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(any(target_os = "macos", agenda_eds), derive(serde::Deserialize))]
+#[cfg_attr(any(target_os = "macos", agenda_eds), serde(deny_unknown_fields))]
+pub struct MonthSpan {
+    pub first: String,
+    pub last: String,
+    pub calendar_id: String,
+    pub calendar_color: Option<String>,
+    pub all_day: bool,
+    pub past: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(any(target_os = "macos", agenda_eds), derive(serde::Deserialize))]
+#[cfg_attr(any(target_os = "macos", agenda_eds), serde(deny_unknown_fields))]
+pub struct MonthEvents {
+    pub spans: Vec<MonthSpan>,
+    pub calendars: Vec<CalendarIdentity>,
+    #[cfg_attr(any(target_os = "macos", agenda_eds), serde(default))]
+    pub demo: bool,
+}
+
 pub const ID: &str = "org.onemorelauncher.agenda";
 pub const MANIFEST: &str = include_str!("../plugin.ron");
 
@@ -143,11 +166,12 @@ pub struct Agenda<P> {
     current: Option<RequestId>,
     targets: BTreeMap<String, presentation::EventActions>,
     calendar_actions: BTreeMap<String, month::GridAction>,
+    month_cache: month::MonthCache,
 }
 
 impl<P: CalendarProvider> Agenda<P> {
     pub fn new(provider: P) -> Self {
-        Self { provider, snapshot: None, loaded_days: 0, permission_action: None, current: None, targets: BTreeMap::new(), calendar_actions: BTreeMap::new() }
+        Self { provider, snapshot: None, loaded_days: 0, permission_action: None, current: None, targets: BTreeMap::new(), calendar_actions: BTreeMap::new(), month_cache: month::MonthCache::default() }
     }
 
     pub fn query(&mut self, id: RequestId, query: &Query) -> ResponseMessage {
@@ -170,7 +194,12 @@ impl<P: CalendarProvider> Agenda<P> {
                 };
                 date
             };
-            let view = month::render(date, today);
+            let preferences = match Preferences::from_settings(&query.settings) {
+                Ok(preferences) => preferences,
+                Err(reason) => return error(ErrorCode::InvalidRequest, reason),
+            };
+            let indicators = self.month_cache.get(&mut self.provider, date, today, &preferences);
+            let view = month::render_with_indicators(date, today, indicators.as_ref());
             if oml_plugin_sdk::protocol::validate_results(&view.items, query.limit).is_err()
                 || view.presentation.validate(&view.items).is_err() {
                 return error(ErrorCode::InvalidRequest, "Calendar grid exceeds the result limit or is invalid");
@@ -179,6 +208,7 @@ impl<P: CalendarProvider> Agenda<P> {
             self.calendar_actions = view.actions;
             return ResponseMessage::PresentedResults { items: view.items, presentation: view.presentation };
         }
+        self.month_cache = month::MonthCache::default();
         if query.mode.as_deref() == Some("settings") {
             if !query.text.is_empty() || query.context.is_some() || !query.filters.is_empty() || query.limit != 1 {
                 return error(ErrorCode::InvalidRequest, "Invalid settings query");
@@ -339,12 +369,13 @@ mod tests {
 
     #[cfg(agenda_local_date)]
     #[test]
-    fn calendar_grid_never_reads_or_authorizes_native_events() {
+    fn calendar_grid_remains_available_when_access_is_denied() {
         struct NoCalendarAccess;
         impl CalendarProvider for NoCalendarAccess {
-            fn check_access(&self) -> Result<(), CalendarError> { panic!("calendar must not check access") }
+            fn check_access(&self) -> Result<(), CalendarError> { Err(CalendarError::Denied) }
             fn request_access(&mut self) -> Result<(), CalendarError> { panic!("calendar must not request access") }
             fn load(&mut self, _: u8) -> Result<Snapshot, CalendarError> { panic!("calendar must not read events") }
+            fn load_month(&mut self, _: u32, _: u32) -> Result<MonthEvents, CalendarError> { panic!("calendar must not read denied access") }
         }
         let mut agenda = Agenda::new(NoCalendarAccess);
         let mut request = query("2024-02-29", MAX_RESULTS);
@@ -353,6 +384,7 @@ mod tests {
             panic!("expected a monthly grid");
         };
         assert_eq!(presentation.summary.unwrap().title, "February 2024");
+        assert!(presentation.grid.as_ref().unwrap().cells.iter().all(|cell| cell.markers.is_empty()));
         assert_eq!(presentation.preferred_result.as_deref(), Some("day-2024-02-29"));
         assert_eq!(items.len(), 34);
         let action = Invocation { query_id: 1, result_id: "next-year".into(), action_id: "change-page".into() };

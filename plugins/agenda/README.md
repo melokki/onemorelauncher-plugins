@@ -280,8 +280,35 @@ to the host and does not change the anchor until the date is activated.
 
 The command accepts an empty query (today) or an exact YYYY-MM-DD date, with
 Gregorian years 1–9999. All cells and controls use the existing single-use
-result lease and ReplaceQuery. No calendar permissions, event data, additional
-processes, fake event dots or persistent cache are required. Actual monthly
-event indicators, cross-month arrow navigation, day schedules and return-state
-restoration remain later batches. The SDK pin must already include Batch 14A.
+result lease and ReplaceQuery. Date browsing itself needs no calendar access,
+additional processes or persistent cache. Cross-month arrow navigation, day
+schedules and return-state restoration remain later batches. The SDK pin must already include Batch 14A.
 Agenda remains at version 0.1.7; test using the local replacement workflow.
+
+### Monthly event indicators (development batch 14C)
+
+The Calendar command now attempts a read-only query for the displayed local
+month using EventKit or EDS. Native adapters return only inclusive local date
+spans, calendar identities, colours and all-day/past flags; titles, descriptions,
+attendees and links are not serialized for the month view. Spanning events mark
+each overlapping date; an exclusive midnight end does not mark the next date.
+Cancelled events are ignored, and no more than three distinct calendars are
+represented by dots per date. Missing or invalid colours use an orange fallback.
+The saved default calendar and past/all-day visibility preferences also apply to
+month indicators. Schedule duration does not limit the displayed month.
+
+Up to six recently used months of derived indicators are retained in the
+foreground plugin process. Entries expire after 60 seconds and are discarded or
+refetched on the next query, not through polling. Changing preferences or local
+date clears the cache. Access is checked before cached results are reused and
+after a native read. EDS cannot independently detect every account access change;
+reopening the view forces a fresh read. Native read/decode errors are not cached.
+
+If access is denied or a native provider returns an error, date browsing remains
+available without dots. The calendar never requests permission automatically;
+use Open Agenda to authorize access. Native calls are synchronous and remain
+subject to the launcher's existing query timeout; a slow backend can still cause
+the host to terminate the request. Demo builds explicitly label fictional dots.
+Only the displayed month is queried; adjacent-month cells remain decorative.
+Selecting a date still updates the anchor; the day's actual schedule is 14D.
+Agenda remains at 0.1.7 and the SDK revision is unchanged by this batch.

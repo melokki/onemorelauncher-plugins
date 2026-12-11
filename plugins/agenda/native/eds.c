@@ -18,6 +18,7 @@ typedef struct {
     guint count;
     gsize candidate_bytes, metadata_bytes;
     int status;
+    gboolean month_only;
 } Scan;
 
 static void string_field(JsonBuilder *b, const gchar *key, const gchar *value) {
@@ -80,6 +81,32 @@ static gboolean instance(ICalComponent *comp, ICalTime *start, ICalTime *end,
     if (++s->count > MAX_EVENTS) { s->status = TOO_MANY; return FALSE; }
     GDateTime *visible = g_date_time_compare(a, s->today) < 0 ? s->today : a;
     g_autofree gchar *key = g_date_time_format(visible, "%Y-%m-%d");
+    if (s->month_only) {
+        GDateTime *clipped = g_date_time_compare(b, s->end) > 0 ? s->end : b;
+        g_autoptr(GDateTime) midnight = g_date_time_new_local(g_date_time_get_year(clipped),
+            g_date_time_get_month(clipped), g_date_time_get_day_of_month(clipped), 0, 0, 0);
+        if (!midnight || !*s->calendar_id || strlen(s->calendar_id) > 4096) { s->status = FAILED; return FALSE; }
+        g_autoptr(GDateTime) previous = NULL;
+        if (g_date_time_compare(clipped, visible) > 0 && g_date_time_equal(clipped, midnight)) {
+            previous = g_date_time_add_seconds(clipped, -1);
+            if (!previous) { s->status = FAILED; return FALSE; }
+            clipped = previous;
+        }
+        g_autofree gchar *last = g_date_time_format(clipped, "%Y-%m-%d");
+        s->metadata_bytes += strlen(s->calendar_id) + 128;
+        if (!key || !last || s->metadata_bytes > MAX_JSON) { s->status = FAILED; return FALSE; }
+        JsonBuilder *j = s->json;
+        json_builder_begin_object(j);
+        string_field(j, "first", key); string_field(j, "last", last);
+        string_field(j, "calendar_id", s->calendar_id);
+        json_builder_set_member_name(j, "calendar_color");
+        if (s->calendar_color && strlen(s->calendar_color) == 7) json_builder_add_string_value(j, s->calendar_color);
+        else json_builder_add_null_value(j);
+        json_builder_set_member_name(j, "all_day"); json_builder_add_boolean_value(j, all_day);
+        json_builder_set_member_name(j, "past"); json_builder_add_boolean_value(j, g_date_time_compare(b, s->now) <= 0);
+        json_builder_end_object(j);
+        return TRUE;
+    }
     g_autofree gchar *today = g_date_time_format(s->today, "%Y-%m-%d");
     g_autofree gchar *tomorrow = g_date_time_format(s->tomorrow, "%Y-%m-%d");
     g_autofree gchar *date = g_date_time_format(visible, "%a, %d %b");
@@ -179,9 +206,10 @@ char *agenda_eds_list(int *status) {
 }
 
 /* Only invoked for a foreground snapshot. EDS owns account configuration. */
-char *agenda_eds_read(int *status, int days) {
+static char *read_range(int *status, int days, int year, int month) {
     *status = FAILED;
-    if (days < 1 || days > 30) return NULL;
+    gboolean monthly = year != 0;
+    if (monthly ? (year < 1 || year > 9999 || month < 1 || month > 12 || (year == 9999 && month == 12)) : (days < 1 || days > 30)) return NULL;
     g_autoptr(GError) error = NULL;
     ESourceRegistry *registry = e_source_registry_new_sync(NULL, &error);
     if (!registry) { *status = NO_SERVICE; return NULL; }
@@ -191,15 +219,18 @@ char *agenda_eds_read(int *status, int days) {
     s.json = json_builder_new();
     s.links = g_regex_new("(?<![A-Za-z0-9+.-])https://[^\\s<>\"']+", G_REGEX_CASELESS, 0, NULL);
     s.now = g_date_time_new_now_local();
-    s.today = g_date_time_new_local(g_date_time_get_year(s.now), g_date_time_get_month(s.now), g_date_time_get_day_of_month(s.now), 0, 0, 0);
-    s.tomorrow = g_date_time_add_days(s.today, 1);
-    s.end = g_date_time_add_days(s.today, days);
-    s.status = s.links ? OK : FAILED;
+    s.month_only = monthly;
+    s.today = monthly ? g_date_time_new_local(year, month, 1, 0, 0, 0) :
+        g_date_time_new_local(g_date_time_get_year(s.now), g_date_time_get_month(s.now), g_date_time_get_day_of_month(s.now), 0, 0, 0);
+    s.tomorrow = s.today ? g_date_time_add_days(s.today, 1) : NULL;
+    s.end = s.today ? (monthly ? g_date_time_new_local(month == 12 ? year + 1 : year, month == 12 ? 1 : month + 1, 1, 0, 0, 0) : g_date_time_add_days(s.today, days)) : NULL;
+    s.status = s.links && s.today && s.tomorrow && s.end ? OK : FAILED;
     gchar *result = NULL;
+    if (s.status != OK) goto cleanup;
     json_builder_begin_object(s.json);
     json_builder_set_member_name(s.json, "calendars");
     if (!calendar_catalogue(s.json, registry, sources)) { s.status = FAILED; goto cleanup; }
-    json_builder_set_member_name(s.json, "events");
+    json_builder_set_member_name(s.json, monthly ? "spans" : "events");
     json_builder_begin_array(s.json);
     for (GList *p = sources; p && s.status == OK; p = p->next) {
         ESource *source = p->data;
@@ -237,9 +268,16 @@ char *agenda_eds_read(int *status, int days) {
 cleanup:
     *status = s.status;
     if (s.links) g_regex_unref(s.links);
-    g_date_time_unref(s.now); g_date_time_unref(s.today); g_date_time_unref(s.tomorrow); g_date_time_unref(s.end);
+    g_date_time_unref(s.now); g_clear_pointer(&s.today, g_date_time_unref); g_clear_pointer(&s.tomorrow, g_date_time_unref); g_clear_pointer(&s.end, g_date_time_unref);
     g_object_unref(s.json); g_list_free_full(sources, g_object_unref); g_object_unref(registry);
     return result;
+}
+
+char *agenda_eds_read(int *status, int days) { return read_range(status, days, 0, 0); }
+
+char *agenda_eds_month(int *status, int year, int month) {
+    if (year < 1) { *status = FAILED; return NULL; }
+    return read_range(status, 0, year, month);
 }
 
 void agenda_eds_free(char *data) { g_free(data); }
