@@ -125,8 +125,8 @@ pub(crate) fn render_with_indicators(date: Date, today: Date, indicators: Result
     let row_headings = if preferences.week_numbers {
         (0..6).map(|row| date.row_week_number(first, row, preferences.sunday_first)).collect()
     } else { Vec::new() };
-    let headings = if preferences.sunday_first { ["S", "M", "T", "W", "T", "F", "S"] }
-        else { ["M", "T", "W", "T", "F", "S", "S"] };
+    let headings = if preferences.sunday_first { ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] }
+        else { ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] };
     let days = month_days(date.year, date.month);
     let previous_days = date.shift_month(-1).map(|d| month_days(d.year, d.month));
     let has_next = date.shift_month(1).is_some();
@@ -234,7 +234,8 @@ impl MonthIndicators {
         let first = Date { day: 1, ..date };
         let last = Date { day: month_days(date.year, date.month), ..date };
         let mut per_day: BTreeMap<u32, BTreeMap<&str, [u8; 3]>> = BTreeMap::new();
-        let mut preview_spans: BTreeMap<u32, Vec<(&crate::MonthSpan, [u8; 3])>> = BTreeMap::new();
+        // Sort eligible spans once, not a separate unbounded list for each day.
+        let mut eligible = Vec::new();
         for span in &events.spans {
             let start = Date::parse(&span.first).ok_or(CalendarError::DecodeFailed)?;
             let end = Date::parse(&span.last).ok_or(CalendarError::DecodeFailed)?;
@@ -244,22 +245,40 @@ impl MonthIndicators {
                 continue;
             }
             let color = crate::presentation::calendar_rgb(span.calendar_color.as_deref()).unwrap_or(FALLBACK_COLOR);
-            for day in start.max(first).day..=end.min(last).day {
-                per_day.entry(day).or_default().entry(span.calendar_id.as_str()).or_insert(color);
-                preview_spans.entry(day).or_default().push((span, color));
+            let (start, end) = (start.max(first).day, end.min(last).day);
+            for day in start..=end {
+                let colors = per_day.entry(day).or_default();
+                colors.entry(span.calendar_id.as_str()).or_insert(color);
+                // Keep the same deterministic first three calendar IDs without
+                // allocating one entry per distinct calendar on every day.
+                if colors.len() > 3 { let _ = colors.pop_last(); }
+            }
+            eligible.push((span, color, start, end));
+        }
+        // Stable ordering preserves provider order for exactly equal keys.
+        eligible.sort_by(|(a, _, _, _), (b, _, _, _)|
+            (a.order, &a.title, &a.calendar_id).cmp(&(b.order, &b.title, &b.calendar_id)));
+        let mut previews: BTreeMap<u32, GridPreview> = BTreeMap::new();
+        for (span, color, start, end) in eligible {
+            for day in start..=end {
+                let preview = previews.entry(day).or_insert_with(|| GridPreview {
+                    total: 0, summary: String::new(), rows: Vec::new(),
+                });
+                preview.total += 1;
+                if preview.rows.len() < MAX_GRID_PREVIEW_ROWS {
+                    preview.rows.push(GridPreviewRow {
+                        title: crate::presentation::label(&span.title, 120, "Untitled event"),
+                        subtitle: crate::presentation::label(&span.time, 48, "Time unavailable"),
+                        marker_rgb: color,
+                    });
+                }
             }
         }
-        let previews = preview_spans.into_iter().map(|(day, mut spans)| {
-            spans.sort_by(|(a, _), (b, _)| (a.order, &a.title, &a.calendar_id).cmp(&(b.order, &b.title, &b.calendar_id)));
-            let total = spans.len() as u32;
-            let rows = spans.into_iter().take(MAX_GRID_PREVIEW_ROWS).map(|(span, color)| GridPreviewRow {
-                title: crate::presentation::label(&span.title, 120, "Untitled event"),
-                subtitle: crate::presentation::label(&span.time, 48, "Time unavailable"),
-                marker_rgb: color,
-            }).collect();
-            (day, GridPreview { total, summary: format!("{total} {}", if total == 1 { "event" } else { "events" }), rows })
-        }).collect();
-        Ok(Self { days: per_day.into_iter().map(|(day, colors)| (day, colors.into_values().take(3).collect())).collect(), previews, demo: events.demo })
+        for preview in previews.values_mut() {
+            let total = preview.total;
+            preview.summary = format!("{total} {}", if total == 1 { "event" } else { "events" });
+        }
+        Ok(Self { days: per_day.into_iter().map(|(day, colors)| (day, colors.into_values().collect())).collect(), previews, demo: events.demo })
     }
 }
 
@@ -387,7 +406,7 @@ mod tests {
             assert_eq!(view.presentation.preferred_result.as_deref(), Some("day-2027-01-01"));
             let grid = view.presentation.grid.unwrap();
             assert_eq!(grid.row_headings, weeks.map(str::to_owned));
-            assert_eq!(grid.headings[0], if sunday_first { "S" } else { "M" });
+            assert_eq!(grid.headings[0], if sunday_first { "Sun" } else { "Mon" });
             assert_eq!(grid.cells[position].result_id.as_deref(), Some("day-2027-01-01"));
             assert!(grid.cells[position].highlighted);
             assert_eq!(grid.cells[position + 1].tone, Tone::Muted);
@@ -514,6 +533,31 @@ mod tests {
         assert_eq!(grid.cells[12].preview.as_ref().unwrap().total, 0);
         let unavailable = render(today, today).presentation.grid.unwrap();
         assert!(unavailable.cells.iter().all(|cell| cell.preview.is_none()));
+    }
+
+    #[test]
+    fn dense_overlapping_month_retains_exact_counts_and_only_bounded_rows() {
+        let today = date("2026-12-11");
+        let spans = (0..4096).rev().map(|order| {
+            let mut item = span("2026-11-30", "2027-01-01",
+                ["z", "b", "a", "c"][order % 4],
+                ["#ffffff", "#020304", "#010203", "#030405"][order % 4]);
+            item.order = order as i64;
+            item.title = format!("Event {order}");
+            item
+        }).collect();
+        let data = MonthIndicators::from_events(today, MonthEvents { spans, calendars: vec![], demo: false }, &Preferences::default()).unwrap();
+        assert_eq!(data.previews.len(), 31);
+        for day in 1..=31 {
+            let preview = &data.previews[&day];
+            assert_eq!(preview.total, 4096);
+            assert_eq!(preview.rows.len(), MAX_GRID_PREVIEW_ROWS);
+            assert_eq!(preview.rows[0].title, "Event 0");
+            assert_eq!(preview.rows[4].title, "Event 4");
+            assert_eq!(data.days[&day], vec![[1, 2, 3], [2, 3, 4], [3, 4, 5]]);
+        }
+        let view = render_with_indicators(today, today, Ok(&data), &Preferences::default());
+        view.presentation.validate(&view.items).unwrap();
     }
 
 }
