@@ -154,6 +154,10 @@ fn schedule_summary(snapshot: &Snapshot, visible: impl Fn(&crate::Event) -> bool
 }
 
 pub(crate) fn schedule(snapshot: &Snapshot, query: &Query, preferences: &Preferences) -> Schedule {
+    schedule_with_day(snapshot, query, preferences, None)
+}
+
+pub(crate) fn schedule_with_day(snapshot: &Snapshot, query: &Query, preferences: &Preferences, date: Option<crate::month::Date>) -> Schedule {
     let needle = query.text.trim().to_lowercase();
     let calendar_key = |event: &crate::Event| if event.calendar_id.is_empty() { event.calendar.clone() } else { event.calendar_id.clone() };
     let calendars = calendar_names(snapshot);
@@ -318,12 +322,17 @@ pub(crate) fn schedule(snapshot: &Snapshot, query: &Query, preferences: &Prefere
             actions,
         });
     }
-    let counts = schedule_summary(snapshot, visible, !needle.is_empty(), matched, items.len());
+    let counts = if date.is_some() && needle.is_empty() {
+        if items.len() < matched { format!("Showing {} of {matched} events", items.len()) }
+        else if matched == 0 { "No visible events".into() }
+        else { event_count(matched) }
+    } else { schedule_summary(snapshot, visible, !needle.is_empty(), matched, items.len()) };
     let subtitle = if snapshot.demo { format!("Fictional data · {counts}") } else { counts };
     let presentation = ListPresentation {
         search_placeholder: Some("Filter events...".into()),
         summary: Some(Summary {
-            title: if snapshot.demo { "Agenda · Demo".into() } else { "Your schedule".into() },
+            title: if let Some(date) = date { format!("{} {} {}", date.day, date.month_name(), date.year) }
+                else if snapshot.demo { "Agenda · Demo".into() } else { "Your schedule".into() },
             subtitle: Some(subtitle),
             secondary: next.map(|event| SummaryItem {
                 label: if event.status == EventStatus::Current { "In progress".into() } else { "Next up".into() },
@@ -340,6 +349,7 @@ pub(crate) fn schedule(snapshot: &Snapshot, query: &Query, preferences: &Prefere
         details,
         settings_info: None,
         grid: None,
+        navigation: None,
     };
     (items, presentation, targets)
 }

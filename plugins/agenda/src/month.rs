@@ -13,9 +13,9 @@ const MONTHS: [&str; 12] = [
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Date {
-    year: u32,
-    month: u32,
-    day: u32,
+    pub(crate) year: u32,
+    pub(crate) month: u32,
+    pub(crate) day: u32,
 }
 
 fn month_days(year: u32, month: u32) -> u32 {
@@ -44,11 +44,11 @@ impl Date {
         Self::new(text[..4].parse().ok()?, text[5..7].parse().ok()?, text[8..].parse().ok()?)
     }
 
-    fn key(self) -> String {
+    pub(crate) fn key(self) -> String {
         format!("{:04}-{:02}-{:02}", self.year, self.month, self.day)
     }
 
-    fn month_name(self) -> &'static str { MONTHS[(self.month - 1) as usize] }
+    pub(crate) fn month_name(self) -> &'static str { MONTHS[(self.month - 1) as usize] }
 
     fn shift_month(self, delta: i32) -> Option<Self> {
         let index = i32::try_from((self.year - 1) * 12 + self.month - 1).ok()?.checked_add(delta)?;
@@ -122,9 +122,14 @@ pub(crate) fn render_with_indicators(date: Date, today: Date, indicators: Result
         let day = index - first + 1;
         let cell = Date { day, ..date };
         let id = format!("day-{}", cell.key());
-        add_target(&mut view, id.clone(), format!("{} {} {}", day, date.month_name(), date.year),
-            "select-date", "Select date", cell.key());
-        GridCell { label: day.to_string(), result_id: Some(id), tone, highlighted: cell == today, markers: indicators.ok().map_or_else(Vec::new, |data| data.days.get(&day).cloned().unwrap_or_default()) }
+        let markers = indicators.ok().and_then(|data| data.days.get(&day)).cloned().unwrap_or_default();
+        let (action, label, query) = if markers.is_empty() {
+            ("select-date", "Select date", cell.key())
+        } else {
+            ("open-day", "Open day", format!("day:{}:", cell.key()))
+        };
+        add_target(&mut view, id.clone(), format!("{} {} {}", day, date.month_name(), date.year), action, label, query);
+        GridCell { label: day.to_string(), result_id: Some(id), tone, highlighted: cell == today, markers }
     }).collect();
     let mut controls = Vec::new();
     for (kind, id, label, delta) in [

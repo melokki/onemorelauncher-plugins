@@ -162,6 +162,7 @@ pub struct Agenda<P> {
     provider: P,
     snapshot: Option<Snapshot>,
     loaded_days: u8,
+    loaded_date: Option<month::Date>,
     permission_action: Option<PermissionAction>,
     current: Option<RequestId>,
     targets: BTreeMap<String, presentation::EventActions>,
@@ -171,7 +172,7 @@ pub struct Agenda<P> {
 
 impl<P: CalendarProvider> Agenda<P> {
     pub fn new(provider: P) -> Self {
-        Self { provider, snapshot: None, loaded_days: 0, permission_action: None, current: None, targets: BTreeMap::new(), calendar_actions: BTreeMap::new(), month_cache: month::MonthCache::default() }
+        Self { provider, snapshot: None, loaded_days: 0, loaded_date: None, permission_action: None, current: None, targets: BTreeMap::new(), calendar_actions: BTreeMap::new(), month_cache: month::MonthCache::default() }
     }
 
     pub fn query(&mut self, id: RequestId, query: &Query) -> ResponseMessage {
@@ -179,8 +180,9 @@ impl<P: CalendarProvider> Agenda<P> {
         self.targets.clear();
         self.calendar_actions.clear();
         self.permission_action = None;
-        if query.mode.as_deref() == Some("calendar") {
+        if query.mode.as_deref() == Some("calendar") && !query.text.starts_with("day:") {
             self.snapshot = None;
+            self.loaded_date = None;
             if query.context.is_some() || !query.filters.is_empty() || query.limit == 0
                 || query.limit > oml_plugin_sdk::protocol::MAX_RESULTS {
                 return error(ErrorCode::InvalidRequest, "Invalid monthly calendar query");
@@ -208,7 +210,22 @@ impl<P: CalendarProvider> Agenda<P> {
             self.calendar_actions = view.actions;
             return ResponseMessage::PresentedResults { items: view.items, presentation: view.presentation };
         }
-        self.month_cache = month::MonthCache::default();
+        let mut day_query = None;
+        let day = if query.mode.as_deref() == Some("calendar") {
+            let Some((date, text)) = query.text.strip_prefix("day:").and_then(|text| text.split_once(':')) else {
+                return error(ErrorCode::InvalidRequest, "Invalid daily calendar query");
+            };
+            let Some(date) = month::Date::parse(date) else {
+                return error(ErrorCode::InvalidRequest, "Invalid daily calendar date");
+            };
+            let mut scoped = query.clone();
+            scoped.text = text.to_owned();
+            day_query = Some(scoped);
+            Some(date)
+        } else {
+            self.month_cache = month::MonthCache::default();
+            None
+        };
         if query.mode.as_deref() == Some("settings") {
             if !query.text.is_empty() || query.context.is_some() || !query.filters.is_empty() || query.limit != 1 {
                 return error(ErrorCode::InvalidRequest, "Invalid settings query");
@@ -222,7 +239,7 @@ impl<P: CalendarProvider> Agenda<P> {
             if presentation.validate(&[]).is_err() { return error(ErrorCode::Internal, "Invalid settings information"); }
             return ResponseMessage::PresentedResults { items: Vec::new(), presentation };
         }
-        if query.mode.as_deref().is_some_and(|mode| mode != "schedule")
+        if (day.is_none() && query.mode.as_deref().is_some_and(|mode| mode != "schedule"))
             || query.context.is_some()
             || query.filters.keys().any(|id| id != "calendar")
         {
@@ -236,23 +253,39 @@ impl<P: CalendarProvider> Agenda<P> {
             Err(reason) => return error(ErrorCode::InvalidRequest, reason),
         };
         let available = self.provider.check_access().and_then(|()| {
-            if self.snapshot.is_none() || self.loaded_days != preferences.days {
+            if self.snapshot.is_none() || self.loaded_date != day || (day.is_none() && self.loaded_days != preferences.days) {
                 self.snapshot = None;
-                let mut snapshot = self.provider.load(preferences.days)?;
+                let mut snapshot = if let Some(date) = day {
+                    let snapshot = self.provider.load_day(date.year, date.month, date.day)?;
+                    let key = date.key();
+                    if snapshot.events.iter().any(|event| event.day_key != key) { return Err(CalendarError::DecodeFailed); }
+                    snapshot
+                } else { self.provider.load(preferences.days)? };
                 snapshot.events.sort_by(|a, b| (&a.day_key, a.order).cmp(&(&b.day_key, b.order)));
                 self.snapshot = Some(snapshot);
                 self.loaded_days = preferences.days;
+                self.loaded_date = day;
             }
             Ok(())
         });
-        let (items, presentation, targets) = match available {
-            Ok(()) => presentation::schedule(self.snapshot.as_ref().expect("loaded snapshot"), query, &preferences),
+        let (items, mut presentation, targets) = match available {
+            Ok(()) => {
+                let snapshot = self.snapshot.as_ref().expect("loaded snapshot");
+                if let Some(date) = day {
+                    presentation::schedule_with_day(snapshot, day_query.as_ref().expect("scoped day query"), &preferences, Some(date))
+                } else { presentation::schedule(snapshot, query, &preferences) }
+            },
             Err(reason) => {
                 self.snapshot = None;
                 self.permission_action = reason.permission_action();
                 presentation::unavailable(reason)
             }
         };
+        if let Some(date) = day {
+            presentation.navigation = Some(oml_plugin_sdk::presentation::QueryNavigation {
+                prefix: format!("day:{}:", date.key()), back_query: date.key(),
+            });
+        }
         if oml_plugin_sdk::protocol::validate_results(&items, query.limit).is_err()
             || presentation.validate(&items).is_err()
         {
@@ -396,6 +429,58 @@ mod tests {
         assert!(matches!(agenda.invoke(&Invocation { query_id: 2, ..action }), ResponseMessage::Error { code: ErrorCode::StaleResult, .. }));
         request.text = "2025-02-29".into();
         assert!(matches!(agenda.query(3, &request), ResponseMessage::Error { code: ErrorCode::InvalidRequest, .. }));
+    }
+
+    #[cfg(agenda_local_date)]
+    #[test]
+    fn marked_day_opens_scoped_schedule_and_restores_month_without_reload() {
+        struct Provider { months: usize, days: usize, allowed: bool }
+        impl CalendarProvider for Provider {
+            fn check_access(&self) -> Result<(), CalendarError> {
+                if self.allowed { Ok(()) } else { Err(CalendarError::Denied) }
+            }
+            fn load(&mut self, _: u8) -> Result<Snapshot, CalendarError> { panic!("must not load today's range") }
+            fn load_day(&mut self, year: u32, month: u32, day: u32) -> Result<Snapshot, CalendarError> {
+                self.days += 1;
+                DemoProvider.load_day(year, month, day)
+            }
+            fn load_month(&mut self, year: u32, month: u32) -> Result<MonthEvents, CalendarError> {
+                self.months += 1;
+                DemoProvider.load_month(year, month)
+            }
+        }
+        let mut agenda = Agenda::new(Provider { months: 0, days: 0, allowed: true });
+        let mut request = query("2024-02-29", MAX_RESULTS);
+        request.mode = Some("calendar".into());
+        let ResponseMessage::PresentedResults { items, .. } = agenda.query(1, &request) else { panic!("grid") };
+        assert_eq!(items.iter().find(|item| item.id == "day-2024-02-04").unwrap().actions[0].id, "open-day");
+        let action = Invocation { query_id: 1, result_id: "day-2024-02-04".into(), action_id: "open-day".into() };
+        assert_eq!(agenda.invoke(&action), ResponseMessage::Invoked { outcome: Outcome::ReplaceQuery("day:2024-02-04:".into()) });
+        assert!(matches!(agenda.invoke(&action), ResponseMessage::Error { code: ErrorCode::StaleResult, .. }));
+        request.text = "day:2024-02-04:".into();
+        let ResponseMessage::PresentedResults { items, presentation } = agenda.query(2, &request) else { panic!("day") };
+        assert_eq!(items.len(), 4);
+        assert_eq!(presentation.summary.as_ref().unwrap().title, "4 February 2024");
+        assert_eq!(presentation.navigation.as_ref().unwrap().back_query, "2024-02-04");
+        assert!(presentation.grid.is_none());
+        assert!(presentation.validate(&items).is_ok());
+        request.text.push_str("stand-up");
+        let ResponseMessage::PresentedResults { items, presentation } = agenda.query(3, &request) else { panic!("filtered day") };
+        assert_eq!(items.len(), 1);
+        assert!(presentation.navigation.unwrap().matches_query(&request.text));
+        assert_eq!(agenda.provider.days, 1);
+        request.text = "2024-02-04".into();
+        let ResponseMessage::PresentedResults { presentation, .. } = agenda.query(4, &request) else { panic!("return grid") };
+        assert_eq!(presentation.preferred_result.as_deref(), Some("day-2024-02-04"));
+        assert!(presentation.navigation.is_none());
+        assert!(agenda.snapshot.is_none());
+        assert_eq!(agenda.provider.months, 1);
+        agenda.provider.allowed = false;
+        request.text = "day:2024-02-04:".into();
+        let ResponseMessage::PresentedResults { presentation, .. } = agenda.query(5, &request) else { panic!("denied day") };
+        assert!(presentation.status.is_some());
+        assert!(presentation.navigation.is_some());
+        assert_eq!(agenda.provider.days, 1);
     }
 
     #[test]

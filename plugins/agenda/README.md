@@ -312,3 +312,16 @@ the host to terminate the request. Demo builds explicitly label fictional dots.
 Only the displayed month is queried; adjacent-month cells remain decorative.
 Selecting a date still updates the anchor; the day's actual schedule is 14D.
 Agenda remains at 0.1.7 and the SDK revision is unchanged by this batch.
+
+### Open a day from the monthly calendar
+
+Activate a date with event dots to open the existing schedule for that local
+civil day. Dates without dots remain selectable as a date reference. The daily
+view uses a dedicated native one-day range, including overlapping events and
+recurrences; the ordinary schedule-duration setting does not affect that range.
+The existing visibility and default-calendar preferences still apply. Search,
+filtering, details and meeting actions are available in the daily view. Escape
+(or the Back button) returns to the same month and selected date. The foreground
+session retains the bounded month cache and releases the daily snapshot when
+returning to the grid. If access changes, the daily view can show the permission
+status and still navigate back. No permission is requested by date selection.

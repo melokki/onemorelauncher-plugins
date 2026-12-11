@@ -34,6 +34,17 @@ int main(void) {
             fputs("Exclusive midnight end must not mark the following day.\n", stderr);
             return 1;
         }
+        NSDate *spring = civil_start(calendar, 2026, 3, 29);
+        NSDate *spring_end = [calendar dateByAddingUnit:NSCalendarUnitDay value:1 toDate:spring options:0];
+        NSDate *fall = civil_start(calendar, 2026, 10, 25);
+        NSDate *fall_end = [calendar dateByAddingUnit:NSCalendarUnitDay value:1 toDate:fall options:0];
+        if (!spring || !spring_end || !fall || !fall_end ||
+            [spring_end timeIntervalSinceDate:spring] != 23 * 3600 ||
+            [fall_end timeIntervalSinceDate:fall] != 25 * 3600 ||
+            civil_start(calendar, 2026, 2, 29) != nil || civil_start(calendar, 2024, 2, 29) == nil) {
+            fputs("Civil-day bounds must respect local DST and reject invalid dates.\n", stderr);
+            return 1;
+        }
         puts("EventKit recurrence, colour and date-span regression tests passed.");
         return 0;
     }

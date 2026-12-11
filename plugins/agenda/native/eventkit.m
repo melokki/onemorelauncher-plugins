@@ -140,7 +140,19 @@ char *agenda_calendar_list(int *status) {
     }
 }
 
-char *agenda_calendar_read(int *status, int days) {
+/* Local civil date, validated against Foundation's normalization. */
+static NSDate *civil_start(NSCalendar *calendar, int year, int month, int date) {
+    if (year < 1 || year > 9999 || month < 1 || month > 12 || date < 1 || date > 31) return nil;
+    NSDateComponents *components = [[NSDateComponents alloc] init];
+    components.year = year; components.month = month; components.day = date;
+    NSDate *anchor = [calendar dateFromComponents:components];
+    if (!anchor) return nil;
+    NSDateComponents *actual = [calendar components:NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay fromDate:anchor];
+    if (actual.year != year || actual.month != month || actual.day != date) return nil;
+    return [calendar startOfDayForDate:anchor];
+}
+
+static char *read_range(int *status, int days, int year, int month, int date) {
     @autoreleasepool {
         *status = agenda_calendar_status();
         if (*status != OK) return NULL;
@@ -149,10 +161,16 @@ char *agenda_calendar_read(int *status, int days) {
         NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
         calendar.timeZone = [NSTimeZone localTimeZone];
         NSDate *now = [NSDate date];
-        NSDate *start = [calendar startOfDayForDate:now];
+        NSDate *today = [calendar startOfDayForDate:now];
+        NSDate *start = today;
+        if (year != 0) {
+            start = civil_start(calendar, year, month, date);
+            if (!start) { *status = FAILED; return NULL; }
+        }
         NSDate *end = [calendar dateByAddingUnit:NSCalendarUnitDay value:days toDate:start options:0];
-        NSDate *tomorrow = [calendar dateByAddingUnit:NSCalendarUnitDay value:1 toDate:start options:0];
+        NSDate *tomorrow = [calendar dateByAddingUnit:NSCalendarUnitDay value:1 toDate:today options:0];
         if (!end || !tomorrow) { *status = FAILED; return NULL; }
+        end = [calendar startOfDayForDate:end];
         NSPredicate *predicate = [store predicateForEventsWithStartDate:start endDate:end calendars:nil];
         NSArray<EKEvent *> *events = [store eventsMatchingPredicate:predicate];
         if (!events) { *status = FAILED; return NULL; }
@@ -185,7 +203,7 @@ char *agenda_calendar_read(int *status, int days) {
                 // Show overlapping multi-day events once, under their first visible day.
                 NSDate *visible = [a compare:start] == NSOrderedAscending ? start : a;
                 NSString *dateLabel = [day stringFromDate:visible];
-                if ([calendar isDate:visible inSameDayAsDate:start]) {
+                if ([calendar isDate:visible inSameDayAsDate:today]) {
                     dateLabel = [@"Today · " stringByAppendingString:dateLabel];
                 } else if ([calendar isDate:visible inSameDayAsDate:tomorrow]) {
                     dateLabel = [@"Tomorrow · " stringByAppendingString:dateLabel];
@@ -235,6 +253,13 @@ char *agenda_calendar_read(int *status, int days) {
 }
 
 // End is exclusive. A zero-duration event still marks its own day.
+char *agenda_calendar_read(int *status, int days) { return read_range(status, days, 0, 0, 0); }
+
+char *agenda_calendar_day(int *status, int year, int month, int day) {
+    if (year < 1) { *status = FAILED; return NULL; }
+    return read_range(status, 1, year, month, day);
+}
+
 static NSDate *last_visible_day(NSCalendar *calendar, NSDate *first, NSDate *end) {
     if ([end compare:first] == NSOrderedDescending && [end isEqualToDate:[calendar startOfDayForDate:end]]) {
         return [end dateByAddingTimeInterval:-1];

@@ -151,3 +151,30 @@ fn monthly_calendar_pages_and_selects_without_live_calendar_access() {
     assert_eq!(session.pid(), pid);
     session.shutdown().unwrap();
 }
+
+#[cfg(all(agenda_local_date, feature = "demo-calendar"))]
+#[test]
+fn marked_day_and_back_reuse_the_same_connection() {
+    let fixture = Fixture::new();
+    let cancel = Cancellation::default();
+    let mut session = fixture.start(vec![]);
+    let mut request = Query { text: "2024-02-04".into(), mode: Some("calendar".into()), limit: 64,
+        context: None, settings: Default::default(), filters: Default::default() };
+    let grid = session.query(request.clone(), &cancel).unwrap();
+    let pid = session.pid();
+    let Outcome::ReplaceQuery(day) = session.invoke(Invocation { query_id: grid.query_id,
+        result_id: "day-2024-02-04".into(), action_id: "open-day".into() }, &cancel).unwrap() else { panic!("day query") };
+    request.text = day;
+    let batch = session.query(request.clone(), &cancel).unwrap();
+    let navigation = batch.presentation.unwrap().navigation.unwrap();
+    assert_eq!(batch.items.len(), 4);
+    assert!(navigation.matches_query(&request.text));
+    request.text = format!("{}stand-up", navigation.prefix);
+    assert_eq!(session.query(request.clone(), &cancel).unwrap().items.len(), 1);
+    request.text = navigation.back_query;
+    let back = session.query(request, &cancel).unwrap().presentation.unwrap();
+    assert_eq!(back.preferred_result.as_deref(), Some("day-2024-02-04"));
+    assert!(back.grid.is_some());
+    assert_eq!(session.pid(), pid);
+    session.shutdown().unwrap();
+}

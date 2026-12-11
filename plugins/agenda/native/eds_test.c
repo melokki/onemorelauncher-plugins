@@ -60,6 +60,22 @@ int main(void) {
     g_assert_true(json_object_get_boolean_member(month, "all_day"));
     g_assert_false(json_object_has_member(month, "title"));
     g_assert_false(json_object_has_member(month, "meeting_candidates"));
+    json_node_free(root); g_object_unref(s.json);
+    // Open a particular day (not today): an overlapping all-day event is
+    // returned under the selected date, and the relative label is real.
+    s.json = json_builder_new(); s.month_only = FALSE; s.day_only = TRUE; s.count = 0;
+    g_date_time_unref(s.today); g_date_time_unref(s.tomorrow); g_date_time_unref(s.end);
+    s.today = g_date_time_new_local(2026, 12, 11, 0, 0, 0);
+    s.tomorrow = g_date_time_add_days(s.today, 1);
+    s.end = g_date_time_add_days(s.today, 1);
+    json_builder_begin_array(s.json);
+    g_assert_true(instance(span, start, end, &s, NULL, NULL));
+    json_builder_end_array(s.json);
+    root = json_builder_get_root(s.json);
+    JsonObject *selected_day = json_array_get_object_element(json_node_get_array(root), 0);
+    g_assert_cmpstr(json_object_get_string_member(selected_day, "day_key"), ==, "2026-12-11");
+    g_assert_true(g_str_has_prefix(json_object_get_string_member(selected_day, "day_label"), "Tomorrow · "));
+    g_assert_cmpstr(json_object_get_string_member(selected_day, "time"), ==, "All day");
     g_object_unref(start); g_object_unref(end); g_object_unref(span);
     json_node_free(root); g_object_unref(s.json); g_regex_unref(s.links);
     g_date_time_unref(s.today); g_date_time_unref(s.tomorrow); g_date_time_unref(s.end); g_date_time_unref(s.now);

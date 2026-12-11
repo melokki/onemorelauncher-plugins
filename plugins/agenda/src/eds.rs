@@ -6,6 +6,7 @@ use std::{ffi::{CStr, c_char, c_int}, ptr::NonNull};
 
 unsafe extern "C" {
     fn agenda_eds_read(status: *mut c_int, days: c_int) -> *mut c_char;
+    fn agenda_eds_day(status: *mut c_int, year: c_int, month: c_int, day: c_int) -> *mut c_char;
     fn agenda_eds_month(status: *mut c_int, year: c_int, month: c_int) -> *mut c_char;
     fn agenda_eds_list(status: *mut c_int) -> *mut c_char;
     fn agenda_eds_free(data: *mut c_char);
@@ -30,9 +31,22 @@ impl Drop for NativeJson {
 }
 
 pub(crate) fn load(days: u8) -> Result<Snapshot, CalendarError> {
+    // SAFETY: read_snapshot supplies a writable status pointer and owns the returned buffer.
+    read_snapshot(|code| unsafe { agenda_eds_read(code, c_int::from(days)) })
+}
+
+pub(crate) fn load_day(year: u32, month: u32, day: u32) -> Result<Snapshot, CalendarError> {
+    let year = c_int::try_from(year).map_err(|_| CalendarError::ReadFailed)?;
+    let month = c_int::try_from(month).map_err(|_| CalendarError::ReadFailed)?;
+    let day = c_int::try_from(day).map_err(|_| CalendarError::ReadFailed)?;
+    // SAFETY: read_snapshot supplies a writable status pointer and owns the returned buffer.
+    read_snapshot(|code| unsafe { agenda_eds_day(code, year, month, day) })
+}
+
+fn read_snapshot(read: impl FnOnce(*mut c_int) -> *mut c_char) -> Result<Snapshot, CalendarError> {
     let mut code = 0;
     // SAFETY: valid status pointer; buffer is NULL or owned NUL-terminated JSON.
-    let raw = unsafe { agenda_eds_read(&mut code, c_int::from(days)) };
+    let raw = read(&mut code);
     let json = NonNull::new(raw).map(NativeJson);
     status(code)?;
     let json = json.ok_or(CalendarError::ReadFailed)?;

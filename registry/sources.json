@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "kind": "source-catalogue",
-  "core_revision": "f181d3ad3c675931b2b9d01f6a971c79f4aae9207237f538a8f2323e5c9b422b",
+  "core_revision": "10a11688dbed8835ec003b54d2acb330dccf59380cafb1b29a49b598ebd5281e",
   "plugins": [
     {
       "id": "org.onemorelauncher.calculator",

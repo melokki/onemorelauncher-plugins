@@ -6,6 +6,9 @@ pub trait CalendarProvider {
     fn request_access(&mut self) -> Result<(), CalendarError> { Err(CalendarError::UnsupportedPlatform) }
     fn open_settings(&mut self) -> Result<(), CalendarError> { Err(CalendarError::UnsupportedPlatform) }
     fn load(&mut self, days: u8) -> Result<Snapshot, CalendarError>;
+    fn load_day(&mut self, _year: u32, _month: u32, _day: u32) -> Result<Snapshot, CalendarError> {
+        Err(CalendarError::UnsupportedPlatform)
+    }
     fn load_month(&mut self, _year: u32, _month: u32) -> Result<MonthEvents, CalendarError> {
         Err(CalendarError::UnsupportedPlatform)
     }
@@ -40,6 +43,17 @@ impl CalendarProvider for NativeProvider {
         { let _ = days; Err(CalendarError::LinuxDependenciesMissing) }
         #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         { let _ = days; Err(CalendarError::UnsupportedPlatform) }
+    }
+
+    fn load_day(&mut self, year: u32, month: u32, day: u32) -> Result<Snapshot, CalendarError> {
+        #[cfg(target_os = "macos")]
+        { crate::eventkit::load_day(year, month, day) }
+        #[cfg(agenda_eds)]
+        { crate::eds::load_day(year, month, day) }
+        #[cfg(all(target_os = "linux", not(agenda_eds)))]
+        { let _ = (year, month, day); Err(CalendarError::LinuxDependenciesMissing) }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        { let _ = (year, month, day); Err(CalendarError::UnsupportedPlatform) }
     }
 
     fn load_month(&mut self, year: u32, month: u32) -> Result<MonthEvents, CalendarError> {
@@ -110,6 +124,19 @@ pub struct DemoProvider;
 
 #[cfg(any(test, feature = "demo-calendar"))]
 impl CalendarProvider for DemoProvider {
+    fn load_day(&mut self, year: u32, month: u32, day: u32) -> Result<Snapshot, CalendarError> {
+        let mut snapshot = self.load(3)?;
+        // Match the demo month's two overlapping spans, never real calendars.
+        snapshot.events.retain(|event| (2..=4).contains(&day) && event.calendar_id == "Work (demo)" && event.day_key == "01"
+            || (4..=5).contains(&day) && event.calendar_id == "Personal (demo)" && event.day_key == "02");
+        for event in &mut snapshot.events {
+            event.day_key = format!("{year:04}-{month:02}-{day:02}");
+            event.day_label.clone_from(&event.day_key);
+        }
+        snapshot.calendars = self.load_month(year, month)?.calendars;
+        Ok(snapshot)
+    }
+
     fn load_month(&mut self, year: u32, month: u32) -> Result<MonthEvents, CalendarError> {
         let spans = [(2, 4, "Work (demo)", "#e69155", false), (4, 5, "Personal (demo)", "#7fa8d5", true)]
             .into_iter().map(|(first, last, id, color, all_day)| crate::MonthSpan {
