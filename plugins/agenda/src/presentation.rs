@@ -339,6 +339,7 @@ pub(crate) fn schedule(snapshot: &Snapshot, query: &Query, preferences: &Prefere
         details_on_activate,
         details,
         settings_info: None,
+        grid: None,
     };
     (items, presentation, targets)
 }
