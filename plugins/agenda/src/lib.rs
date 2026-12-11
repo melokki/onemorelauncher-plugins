@@ -127,7 +127,7 @@ impl CalendarError {
     }
 }
 
-/// Minimal native metadata for monthly indicators; dates are inclusive local civil days.
+/// Bounded native metadata for monthly indicators and previews; dates are inclusive local civil days.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(any(target_os = "macos", agenda_eds), derive(serde::Deserialize))]
 #[cfg_attr(any(target_os = "macos", agenda_eds), serde(deny_unknown_fields))]
@@ -138,6 +138,9 @@ pub struct MonthSpan {
     pub calendar_color: Option<String>,
     pub all_day: bool,
     pub past: bool,
+    pub title: String,
+    pub time: String,
+    pub order: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

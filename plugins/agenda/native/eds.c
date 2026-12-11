@@ -94,11 +94,21 @@ static gboolean instance(ICalComponent *comp, ICalTime *start, ICalTime *end,
             clipped = previous;
         }
         g_autofree gchar *last = g_date_time_format(clipped, "%Y-%m-%d");
-        s->metadata_bytes += strlen(s->calendar_id) + 128;
+        const gchar *title = i_cal_component_get_summary(comp);
+        if (title && strlen(title) > 4096) { s->status = FAILED; return FALSE; }
+        g_autofree gchar *ad = g_date_time_format(a, "%Y-%m-%d");
+        g_autofree gchar *bd = g_date_time_format(b, "%Y-%m-%d");
+        g_autofree gchar *at = g_date_time_format(a, "%H:%M");
+        g_autofree gchar *bt = g_date_time_format(b, "%H:%M");
+        g_autofree gchar *time_label = all_day ? g_strdup("All day") :
+            (strcmp(ad, bd) ? g_strdup("Multi-day") : g_strconcat(at, " – ", bt, NULL));
+        s->metadata_bytes += strlen(s->calendar_id) + (title ? strlen(title) : 0) + 256;
         if (!key || !last || s->metadata_bytes > MAX_JSON) { s->status = FAILED; return FALSE; }
         JsonBuilder *j = s->json;
         json_builder_begin_object(j);
         string_field(j, "first", key); string_field(j, "last", last);
+        string_field(j, "title", title); string_field(j, "time", time_label);
+        json_builder_set_member_name(j, "order"); json_builder_add_int_value(j, all_day ? G_MININT64 : g_date_time_to_unix(a));
         string_field(j, "calendar_id", s->calendar_id);
         json_builder_set_member_name(j, "calendar_color");
         if (s->calendar_color && strlen(s->calendar_color) == 7) json_builder_add_string_value(j, s->calendar_color);

@@ -58,8 +58,11 @@ int main(void) {
     g_assert_cmpstr(json_object_get_string_member(month, "first"), ==, "2026-12-10");
     g_assert_cmpstr(json_object_get_string_member(month, "last"), ==, "2026-12-11");
     g_assert_true(json_object_get_boolean_member(month, "all_day"));
-    g_assert_false(json_object_has_member(month, "title"));
+    g_assert_cmpstr(json_object_get_string_member(month, "title"), ==, "Private title");
+    g_assert_cmpstr(json_object_get_string_member(month, "time"), ==, "All day");
     g_assert_false(json_object_has_member(month, "meeting_candidates"));
+    g_assert_false(json_object_has_member(month, "attendees"));
+    g_assert_false(json_object_has_member(month, "notes"));
     json_node_free(root); g_object_unref(s.json);
     // Open a particular day (not today): an overlapping all-day event is
     // returned under the selected date, and the relative label is real.

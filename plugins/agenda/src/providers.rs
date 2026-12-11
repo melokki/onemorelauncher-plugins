@@ -138,11 +138,15 @@ impl CalendarProvider for DemoProvider {
     }
 
     fn load_month(&mut self, year: u32, month: u32) -> Result<MonthEvents, CalendarError> {
-        let spans = [(2, 4, "Work (demo)", "#e69155", false), (4, 5, "Personal (demo)", "#7fa8d5", true)]
-            .into_iter().map(|(first, last, id, color, all_day)| crate::MonthSpan {
+        let spans = [
+            (2, 4, "Work (demo)", "#e69155", false, "Demo stand-up", "09:00 – 09:30", 900, true),
+            (2, 4, "Work (demo)", "#e69155", false, "Demo technical review", "11:00 – 12:00", 1100, false),
+            (2, 4, "Work (demo)", "#e69155", false, "Demo refinement", "14:30 – 15:00", 1430, false),
+            (4, 5, "Personal (demo)", "#7fa8d5", true, "Demo out of office", "All day", i64::MIN, false),
+        ].into_iter().map(|(first, last, id, color, all_day, title, time, order, past)| crate::MonthSpan {
                 first: format!("{year:04}-{month:02}-{first:02}"),
                 last: format!("{year:04}-{month:02}-{last:02}"), calendar_id: id.into(),
-                calendar_color: Some(color.into()), all_day, past: false,
+                calendar_color: Some(color.into()), all_day, past, title: title.into(), time: time.into(), order,
             }).collect();
         let calendars = ["Work (demo)", "Personal (demo)"].into_iter().map(|id| CalendarIdentity {
             id: id.into(), name: id.into(), source: None,

@@ -267,7 +267,7 @@ static NSDate *last_visible_day(NSCalendar *calendar, NSDate *first, NSDate *end
     return end;
 }
 
-// A separate month-range query retains no titles, attendees or invitation links.
+// A separate month-range query retains titles and times, but no attendees or invitation links.
 char *agenda_calendar_month(int *status, int year, int month) {
     @autoreleasepool {
         *status = agenda_calendar_status();
@@ -294,6 +294,8 @@ char *agenda_calendar_month(int *status, int year, int month) {
         NSDateFormatter *key = [[NSDateFormatter alloc] init];
         key.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
         key.calendar = calendar; key.timeZone = calendar.timeZone; key.dateFormat = @"yyyy-MM-dd";
+        NSDateFormatter *time = [[NSDateFormatter alloc] init];
+        time.locale = key.locale; time.calendar = calendar; time.timeZone = calendar.timeZone; time.dateFormat = @"HH:mm";
         NSDate *now = [NSDate date];
         NSMutableArray *spans = [NSMutableArray arrayWithCapacity:events.count];
         NSUInteger bytes = 0;
@@ -307,10 +309,16 @@ char *agenda_calendar_month(int *status, int year, int month) {
                 last = last_visible_day(calendar, first, last);
                 NSString *identifier = event.calendar.calendarIdentifier;
                 if (!identifier.length || identifier.length > 4096) { *status = FAILED; return NULL; }
-                bytes += [identifier lengthOfBytesUsingEncoding:NSUTF8StringEncoding] + 128;
+                NSString *title = event.title ?: @"";
+                if (title.length > 4096) { *status = FAILED; return NULL; }
+                NSString *timeLabel = event.isAllDay ? @"All day" :
+                    (![calendar isDate:a inSameDayAsDate:b] ? @"Multi-day" :
+                    [NSString stringWithFormat:@"%@ – %@", [time stringFromDate:a], [time stringFromDate:b]]);
+                bytes += [identifier lengthOfBytesUsingEncoding:NSUTF8StringEncoding] + [title lengthOfBytesUsingEncoding:NSUTF8StringEncoding] + 256;
                 if (bytes > 8 * 1024 * 1024) { *status = FAILED; return NULL; }
                 [spans addObject:@{ @"first": [key stringFromDate:first], @"last": [key stringFromDate:last],
                     @"calendar_id": identifier, @"calendar_color": calendar_color(event.calendar.color),
+                    @"title": title, @"time": timeLabel, @"order": @(event.isAllDay ? INT64_MIN : (int64_t)a.timeIntervalSince1970),
                     @"all_day": event.isAllDay ? @YES : @NO,
                     @"past": [b compare:now] != NSOrderedDescending ? @YES : @NO }];
             }

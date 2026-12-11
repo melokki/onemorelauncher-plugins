@@ -1,6 +1,6 @@
 //! Gregorian civil dates and the permission-independent monthly grid.
 use oml_plugin_sdk::{
-    presentation::{GridCell, GridControl, GridControlKind, GridPresentation, ListPresentation, Summary, Tone},
+    presentation::{GridCell, GridControl, GridControlKind, GridPresentation, GridPreview, GridPreviewRow, ListPresentation, MAX_GRID_PREVIEW_ROWS, Summary, Tone},
     protocol::{Action, SearchResult},
 };
 use crate::{CalendarError, MonthEvents, preferences::Preferences, providers::CalendarProvider};
@@ -117,7 +117,7 @@ pub(crate) fn render_with_indicators(date: Date, today: Date, indicators: Result
                 has_next.then_some(index - first - days + 1)
             };
             return GridCell { label: label.map_or_else(String::new, |n| n.to_string()), result_id: None,
-                tone: Tone::Muted, highlighted: false, markers: Vec::new() };
+                tone: Tone::Muted, highlighted: false, markers: Vec::new(), preview: None };
         }
         let day = index - first + 1;
         let cell = Date { day, ..date };
@@ -129,7 +129,8 @@ pub(crate) fn render_with_indicators(date: Date, today: Date, indicators: Result
             ("open-day", "Open day", format!("day:{}:", cell.key()))
         };
         add_target(&mut view, id.clone(), format!("{} {} {}", day, date.month_name(), date.year), action, label, query);
-        GridCell { label: day.to_string(), result_id: Some(id), tone, highlighted: cell == today, markers }
+        let preview = indicators.ok().map(|data| data.previews.get(&day).cloned().unwrap_or(GridPreview { total: 0, summary: "No events scheduled".into(), rows: Vec::new() }));
+        GridCell { label: day.to_string(), result_id: Some(id), tone, highlighted: cell == today, markers, preview }
     }).collect();
     let mut controls = Vec::new();
     for (kind, id, label, delta) in [
@@ -148,13 +149,13 @@ pub(crate) fn render_with_indicators(date: Date, today: Date, indicators: Result
     view.presentation = ListPresentation {
         summary: Some(Summary { title: format!("{} {}", date.month_name(), date.year),
             subtitle: Some(match indicators {
-                Ok(data) if data.demo => "Demo calendar · Fictional event dots".into(),
-                Ok(_) => format!("{} {} {} · PgUp / PgDn", date.day, date.month_name(), date.year),
+                Ok(data) if data.demo => "Demo calendar · Fictional events".into(),
+                Ok(_) => "PgUp / PgDn · Change month".into(),
                 Err(CalendarError::Denied | CalendarError::NotDetermined | CalendarError::Restricted | CalendarError::WriteOnly) => "Calendar access required for event dots".into(),
                 Err(_) => "Event dots unavailable".into(),
             }), secondary: None }),
         preferred_result: Some(format!("day-{}", date.key())),
-        grid: Some(GridPresentation { columns: 7, headings: ["M", "T", "W", "T", "F", "S", "S"].into_iter().map(str::to_owned).collect(), cells, controls }),
+        grid: Some(GridPresentation { columns: 7, headings: ["M", "T", "W", "T", "F", "S", "S"].into_iter().map(str::to_owned).collect(), cells, controls, split_preview: true }),
         ..Default::default()
     };
     view
@@ -167,6 +168,7 @@ const FALLBACK_COLOR: [u8; 3] = [230, 145, 85];
 #[derive(Debug, Default)]
 pub(crate) struct MonthIndicators {
     days: BTreeMap<u32, Vec<[u8; 3]>>,
+    previews: BTreeMap<u32, GridPreview>,
     demo: bool,
 }
 
@@ -191,6 +193,7 @@ impl MonthIndicators {
         let first = Date { day: 1, ..date };
         let last = Date { day: month_days(date.year, date.month), ..date };
         let mut per_day: BTreeMap<u32, BTreeMap<&str, [u8; 3]>> = BTreeMap::new();
+        let mut preview_spans: BTreeMap<u32, Vec<(&crate::MonthSpan, [u8; 3])>> = BTreeMap::new();
         for span in &events.spans {
             let start = Date::parse(&span.first).ok_or(CalendarError::DecodeFailed)?;
             let end = Date::parse(&span.last).ok_or(CalendarError::DecodeFailed)?;
@@ -202,9 +205,20 @@ impl MonthIndicators {
             let color = crate::presentation::calendar_rgb(span.calendar_color.as_deref()).unwrap_or(FALLBACK_COLOR);
             for day in start.max(first).day..=end.min(last).day {
                 per_day.entry(day).or_default().entry(span.calendar_id.as_str()).or_insert(color);
+                preview_spans.entry(day).or_default().push((span, color));
             }
         }
-        Ok(Self { days: per_day.into_iter().map(|(day, colors)| (day, colors.into_values().take(3).collect())).collect(), demo: events.demo })
+        let previews = preview_spans.into_iter().map(|(day, mut spans)| {
+            spans.sort_by(|(a, _), (b, _)| (a.order, &a.title, &a.calendar_id).cmp(&(b.order, &b.title, &b.calendar_id)));
+            let total = spans.len() as u32;
+            let rows = spans.into_iter().take(MAX_GRID_PREVIEW_ROWS).map(|(span, color)| GridPreviewRow {
+                title: crate::presentation::label(&span.title, 120, "Untitled event"),
+                subtitle: crate::presentation::label(&span.time, 48, "Time unavailable"),
+                marker_rgb: color,
+            }).collect();
+            (day, GridPreview { total, summary: format!("{total} {}", if total == 1 { "event" } else { "events" }), rows })
+        }).collect();
+        Ok(Self { days: per_day.into_iter().map(|(day, colors)| (day, colors.into_values().take(3).collect())).collect(), previews, demo: events.demo })
     }
 }
 
@@ -315,7 +329,7 @@ mod tests {
 
     fn span(first: &str, last: &str, id: &str, color: &str) -> crate::MonthSpan {
         crate::MonthSpan { first: first.into(), last: last.into(), calendar_id: id.into(),
-            calendar_color: Some(color.into()), all_day: false, past: false }
+            calendar_color: Some(color.into()), all_day: false, past: false, title: "Example".into(), time: "09:00 – 10:00".into(), order: 900 }
     }
 
     #[test]
@@ -332,6 +346,10 @@ mod tests {
         assert_eq!(data.days[&3], [[1, 2, 3]]);
         assert!(!data.days.contains_key(&4));
         assert_eq!(data.days[&31], [FALLBACK_COLOR]);
+        assert_eq!(data.previews[&2].total, 5);
+        assert_eq!(data.previews[&2].rows.len(), 5);
+        assert_eq!(data.previews[&2].rows[0].title, "Example");
+        assert_eq!(data.previews[&2].summary, "5 events");
         let view = render_with_indicators(date("2026-12-11"), date("2026-12-11"), Ok(&data));
         view.presentation.validate(&view.items).unwrap();
         let grid = view.presentation.grid.unwrap();
@@ -352,6 +370,7 @@ mod tests {
         let preferences = Preferences { show_past: false, show_all_day: false, default_calendar: "id:work".into(), ..Default::default() };
         let data = MonthIndicators::from_events(date("2026-12-11"), events, &preferences).unwrap();
         assert_eq!(data.days, BTreeMap::from([(3, vec![[1, 2, 3]])]));
+        assert_eq!(data.previews.keys().copied().collect::<Vec<_>>(), vec![3]);
     }
 
     #[test]
@@ -390,6 +409,28 @@ mod tests {
         assert!(matches!(cache.get(&mut provider, today, today, &changed), Err(CalendarError::Denied)));
         assert!(cache.entries.is_empty());
         assert_eq!(provider.calls, 10);
+    }
+
+    #[test]
+    fn preview_rows_are_sorted_and_bounded_without_losing_total() {
+        let spans = (0..8).rev().map(|order| {
+            let mut item = span("2026-12-11", "2026-12-11", "work", "#010203");
+            item.order = order;
+            item.title = format!("Event {order}");
+            item
+        }).collect();
+        let today = date("2026-12-11");
+        let data = MonthIndicators::from_events(today, MonthEvents { spans, calendars: vec![], demo: false }, &Preferences::default()).unwrap();
+        assert_eq!(data.previews[&11].total, 8);
+        assert_eq!(data.previews[&11].rows.len(), MAX_GRID_PREVIEW_ROWS);
+        assert_eq!(data.previews[&11].rows[0].title, "Event 0");
+        let view = render_with_indicators(today, today, Ok(&data));
+        assert!(view.presentation.validate(&view.items).is_ok());
+        let grid = view.presentation.grid.unwrap();
+        assert_eq!(grid.cells[11].preview.as_ref().unwrap().total, 8);
+        assert_eq!(grid.cells[12].preview.as_ref().unwrap().total, 0);
+        let unavailable = render(today, today).presentation.grid.unwrap();
+        assert!(unavailable.cells.iter().all(|cell| cell.preview.is_none()));
     }
 
 }
