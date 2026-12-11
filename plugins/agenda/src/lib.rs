@@ -3,6 +3,7 @@
 mod eventkit;
 #[cfg(agenda_eds)]
 mod eds;
+mod month;
 mod presentation;
 mod preferences;
 pub mod meetings;
@@ -141,17 +142,43 @@ pub struct Agenda<P> {
     permission_action: Option<PermissionAction>,
     current: Option<RequestId>,
     targets: BTreeMap<String, presentation::EventActions>,
+    calendar_actions: BTreeMap<String, month::GridAction>,
 }
 
 impl<P: CalendarProvider> Agenda<P> {
     pub fn new(provider: P) -> Self {
-        Self { provider, snapshot: None, loaded_days: 0, permission_action: None, current: None, targets: BTreeMap::new() }
+        Self { provider, snapshot: None, loaded_days: 0, permission_action: None, current: None, targets: BTreeMap::new(), calendar_actions: BTreeMap::new() }
     }
 
     pub fn query(&mut self, id: RequestId, query: &Query) -> ResponseMessage {
         self.current = None;
         self.targets.clear();
+        self.calendar_actions.clear();
         self.permission_action = None;
+        if query.mode.as_deref() == Some("calendar") {
+            self.snapshot = None;
+            if query.context.is_some() || !query.filters.is_empty() || query.limit == 0
+                || query.limit > oml_plugin_sdk::protocol::MAX_RESULTS {
+                return error(ErrorCode::InvalidRequest, "Invalid monthly calendar query");
+            }
+            let Some(today) = month::today() else {
+                return error(ErrorCode::Internal, "Local date unavailable on this build");
+            };
+            let date = if query.text.is_empty() { today } else {
+                let Some(date) = month::Date::parse(&query.text) else {
+                    return error(ErrorCode::InvalidRequest, "Expected a Gregorian date (YYYY-MM-DD)");
+                };
+                date
+            };
+            let view = month::render(date, today);
+            if oml_plugin_sdk::protocol::validate_results(&view.items, query.limit).is_err()
+                || view.presentation.validate(&view.items).is_err() {
+                return error(ErrorCode::InvalidRequest, "Calendar grid exceeds the result limit or is invalid");
+            }
+            self.current = Some(id);
+            self.calendar_actions = view.actions;
+            return ResponseMessage::PresentedResults { items: view.items, presentation: view.presentation };
+        }
         if query.mode.as_deref() == Some("settings") {
             if !query.text.is_empty() || query.context.is_some() || !query.filters.is_empty() || query.limit != 1 {
                 return error(ErrorCode::InvalidRequest, "Invalid settings query");
@@ -210,6 +237,16 @@ impl<P: CalendarProvider> Agenda<P> {
         if self.current != Some(invocation.query_id) {
             return error(ErrorCode::StaleResult, "Event selection is no longer current");
         }
+        if !self.calendar_actions.is_empty() {
+            let Some(action) = self.calendar_actions.get(&invocation.result_id)
+                .filter(|action| action.action_id == invocation.action_id.as_str()) else {
+                return error(ErrorCode::StaleResult, "Calendar selection is no longer current");
+            };
+            let outcome = Outcome::ReplaceQuery(action.query.clone());
+            self.current = None;
+            self.calendar_actions.clear();
+            return ResponseMessage::Invoked { outcome };
+        }
         if invocation.result_id == "calendar-access" {
             let Some(action) = self.permission_action.filter(|action| action.id() == invocation.action_id.as_str()) else {
                 return error(ErrorCode::StaleResult, "Permission action is no longer current");
@@ -259,6 +296,7 @@ impl<P: CalendarProvider> Agenda<P> {
         if self.current == Some(target) {
             self.current = None;
             self.targets.clear();
+            self.calendar_actions.clear();
             self.permission_action = None;
         }
     }
@@ -294,6 +332,38 @@ mod tests {
         let command = manifest.command("schedule").unwrap();
         assert!(command.global_shortcut);
         assert_eq!(command.mode, "schedule");
+        let calendar = manifest.command("calendar").unwrap();
+        assert!(calendar.global_shortcut);
+        assert_eq!(calendar.mode, "calendar");
+    }
+
+    #[cfg(agenda_local_date)]
+    #[test]
+    fn calendar_grid_never_reads_or_authorizes_native_events() {
+        struct NoCalendarAccess;
+        impl CalendarProvider for NoCalendarAccess {
+            fn check_access(&self) -> Result<(), CalendarError> { panic!("calendar must not check access") }
+            fn request_access(&mut self) -> Result<(), CalendarError> { panic!("calendar must not request access") }
+            fn load(&mut self, _: u8) -> Result<Snapshot, CalendarError> { panic!("calendar must not read events") }
+        }
+        let mut agenda = Agenda::new(NoCalendarAccess);
+        let mut request = query("2024-02-29", MAX_RESULTS);
+        request.mode = Some("calendar".into());
+        let ResponseMessage::PresentedResults { items, presentation } = agenda.query(1, &request) else {
+            panic!("expected a monthly grid");
+        };
+        assert_eq!(presentation.summary.unwrap().title, "February 2024");
+        assert_eq!(presentation.preferred_result.as_deref(), Some("day-2024-02-29"));
+        assert_eq!(items.len(), 34);
+        let action = Invocation { query_id: 1, result_id: "next-year".into(), action_id: "change-page".into() };
+        assert_eq!(agenda.invoke(&action), ResponseMessage::Invoked { outcome: Outcome::ReplaceQuery("2025-02-28".into()) });
+        assert!(matches!(agenda.invoke(&action), ResponseMessage::Error { code: ErrorCode::StaleResult, .. }));
+        request.text = "2025-02-28".into();
+        assert!(matches!(agenda.query(2, &request), ResponseMessage::PresentedResults { .. }));
+        agenda.cancel(2);
+        assert!(matches!(agenda.invoke(&Invocation { query_id: 2, ..action }), ResponseMessage::Error { code: ErrorCode::StaleResult, .. }));
+        request.text = "2025-02-29".into();
+        assert!(matches!(agenda.query(3, &request), ResponseMessage::Error { code: ErrorCode::InvalidRequest, .. }));
     }
 
     #[test]

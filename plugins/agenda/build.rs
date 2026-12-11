@@ -3,6 +3,9 @@ use std::{env, path::PathBuf, process::Command};
 
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(agenda_eds)");
+    println!("cargo:rustc-check-cfg=cfg(agenda_local_date)");
+    println!("cargo:rerun-if-changed=native/local_date.c");
+    build_local_date();
     println!("cargo:rerun-if-changed=native/eds.c");
     println!("cargo:rerun-if-env-changed=AGENDA_REQUIRE_EDS");
     println!("cargo:rerun-if-env-changed=PKG_CONFIG_PATH");
@@ -94,4 +97,38 @@ fn build_eds() {
         else if let Some(lib) = flag.strip_prefix("-l") { println!("cargo:rustc-link-lib={lib}"); }
         else { println!("cargo:rustc-link-arg={flag}"); }
     }
+}
+
+// Independent of optional EDS and EventKit authorization. Native Linux builds
+// and the existing macOS target architectures use the platform C compiler.
+fn build_local_date() {
+    let os = env::var("CARGO_CFG_TARGET_OS").expect("target OS");
+    let (mut cc, mut ar) = match os.as_str() {
+        "macos" => {
+            let arch = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+                Ok("aarch64") => "arm64",
+                Ok("x86_64") => "x86_64",
+                _ => panic!("Unsupported macOS architecture for local date"),
+            };
+            let mut cc = Command::new("xcrun");
+            cc.args(["--sdk", "macosx", "clang", "-arch", arch]);
+            let mut ar = Command::new("xcrun");
+            ar.args(["--sdk", "macosx", "ar"]);
+            (cc, ar)
+        }
+        "linux" if env::var_os("HOST") == env::var_os("TARGET") => (Command::new("cc"), Command::new("ar")),
+        _ => return,
+    };
+    let root = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("manifest directory"));
+    let out = PathBuf::from(env::var_os("OUT_DIR").expect("build output directory"));
+    let object = out.join("agenda_local_date.o");
+    let archive = out.join("libagenda_local_date.a");
+    assert!(cc.args(["-std=c11", "-O2", "-fPIC", "-Wall", "-Wextra", "-Werror", "-c"])
+        .arg(root.join("native/local_date.c")).arg("-o").arg(&object).status().expect("C compiler required for local date").success(),
+        "Local date adapter compilation failed");
+    assert!(ar.arg("crs").arg(&archive).arg(&object).status().expect("ar required").success(),
+        "Local date adapter archive failed");
+    println!("cargo:rustc-link-search=native={}", out.display());
+    println!("cargo:rustc-link-lib=static=agenda_local_date");
+    println!("cargo:rustc-cfg=agenda_local_date");
 }

@@ -252,3 +252,36 @@ no longer present; a PID may be reused by the OS, so also check the command.
 Compare multiple observations on the same host rather than claiming a fixed
 latency target from the standalone EventKit proof of concept. Never include
 calendar titles or meeting links in diagnostic reports.
+
+
+### Monthly calendar (development batch 14B)
+
+Agenda now declares a separate **Open Calendar** command. Assign it its own
+shortcut in Manager, or run:
+
+```sh
+oml open --plugin org.onemorelauncher.agenda --command calendar
+```
+
+The compact six-week grid opens on the current local month, highlights today,
+and uses Monday-first Gregorian dates. The local date is obtained from the
+platform C library without querying EventKit or EDS. Native Linux builds work
+without EDS; the existing macOS target architectures are supported. A Linux
+native build now needs a C compiler and archiver even without EDS. Other target
+builds without the local-date adapter report that the date is unavailable.
+
+Use arrow keys to select dates within the displayed month, Page Up/Down to
+change months, Shift+Page Up/Down to change years, and T or the Today button
+to reset to the current local date. Adjacent-month dates are decorative. At
+this stage selecting a date updates the grid's date anchor; it does not open
+a schedule yet. Page controls preserve that anchor's day number when possible
+and clamp to the last day of shorter months. Arrow navigation itself is local
+to the host and does not change the anchor until the date is activated.
+
+The command accepts an empty query (today) or an exact YYYY-MM-DD date, with
+Gregorian years 1–9999. All cells and controls use the existing single-use
+result lease and ReplaceQuery. No calendar permissions, event data, additional
+processes, fake event dots or persistent cache are required. Actual monthly
+event indicators, cross-month arrow navigation, day schedules and return-state
+restoration remain later batches. The SDK pin must already include Batch 14A.
+Agenda remains at version 0.1.7; test using the local replacement workflow.

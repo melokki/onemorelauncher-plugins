@@ -1,9 +1,9 @@
 //! Exercise the actual native executable using the host runtime.
 use oml_plugin_runtime::{Approval, Cancellation, Package, Session};
 use oml_plugin_sdk::manifest::Capability;
-#[cfg(any(feature = "demo-calendar", not(any(target_os = "macos", agenda_eds))))]
+#[cfg(any(agenda_local_date, feature = "demo-calendar", not(any(target_os = "macos", agenda_eds))))]
 use oml_plugin_sdk::protocol::Query;
-#[cfg(feature = "demo-calendar")]
+#[cfg(any(agenda_local_date, feature = "demo-calendar"))]
 use oml_plugin_sdk::protocol::{Invocation, Outcome};
 use std::{fs, path::PathBuf, sync::atomic::{AtomicUsize, Ordering}, time::{Duration, SystemTime, UNIX_EPOCH}};
 
@@ -111,5 +111,43 @@ fn settings_query_through_runtime_has_no_action_targets() {
     assert!(batch.items.is_empty());
     assert_eq!(batch.presentation.unwrap().settings_info.unwrap().choices[0].options.len(), 3);
     assert!(session.invoke(Invocation { query_id: batch.query_id, result_id: "event-0".into(), action_id: "copy-details".into() }, &cancel).is_err());
+    session.shutdown().unwrap();
+}
+
+#[cfg(agenda_local_date)]
+#[test]
+fn monthly_calendar_pages_and_selects_without_calendar_access() {
+    let fixture = Fixture::new();
+    let cancel = Cancellation::default();
+    let mut session = fixture.start(vec![]);
+    let mut request = Query { text: "2026-12-11".into(), mode: Some("calendar".into()), limit: 64,
+        context: None, settings: Default::default(), filters: Default::default() };
+    let first = session.query(request.clone(), &cancel).unwrap();
+    let pid = session.pid();
+    assert!(pid.is_some());
+    let first_grid = first.presentation.unwrap().grid.unwrap();
+    assert_eq!(first_grid.cells.len(), 42);
+    assert_eq!(first_grid.cells[11].result_id.as_deref(), Some("day-2026-12-11"));
+    let outcome = session.invoke(Invocation { query_id: first.query_id, result_id: "next-month".into(),
+        action_id: "change-page".into() }, &cancel).unwrap();
+    assert_eq!(outcome, Outcome::ReplaceQuery("2027-01-11".into()));
+    request.text = "2027-01-11".into();
+    let next = session.query(request.clone(), &cancel).unwrap();
+    assert_eq!(next.presentation.unwrap().summary.unwrap().title, "January 2027");
+    let outcome = session.invoke(Invocation { query_id: next.query_id, result_id: "day-2027-01-31".into(),
+        action_id: "select-date".into() }, &cancel).unwrap();
+    assert_eq!(outcome, Outcome::ReplaceQuery("2027-01-31".into()));
+    request.text = "2027-01-31".into();
+    let selected = session.query(request.clone(), &cancel).unwrap();
+    assert_eq!(selected.presentation.unwrap().preferred_result.as_deref(), Some("day-2027-01-31"));
+    assert_eq!(session.invoke(Invocation { query_id: selected.query_id, result_id: "today".into(),
+        action_id: "change-page".into() }, &cancel).unwrap(), Outcome::ReplaceQuery(String::new()));
+    request.text.clear();
+    let current = session.query(request, &cancel).unwrap().presentation.unwrap();
+    let grid = current.grid.unwrap();
+    let highlighted: Vec<_> = grid.cells.iter().filter(|cell| cell.highlighted).collect();
+    assert_eq!(highlighted.len(), 1);
+    assert_eq!(highlighted[0].result_id.as_ref(), current.preferred_result.as_ref());
+    assert_eq!(session.pid(), pid);
     session.shutdown().unwrap();
 }
