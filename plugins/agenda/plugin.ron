@@ -56,5 +56,26 @@
             kind: Text(max_bytes: 256),
             default: Text(""),
         ),
+        (
+            id: "calendar-week-start",
+            label: "Calendar first day of week",
+            description: "Choose Monday or Sunday as the first day of the monthly calendar.",
+            kind: Select(options: ["Monday", "Sunday"]),
+            default: Text("Monday"),
+        ),
+        (
+            id: "calendar-week-numbers",
+            label: "Show calendar week numbers",
+            description: "Show ISO week numbers. For Sunday-first weeks, the number belongs to Monday of that row.",
+            kind: Boolean,
+            default: Boolean(false),
+        ),
+        (
+            id: "calendar-event-indicators",
+            label: "Show calendar event indicators",
+            description: "Display coloured calendar dots. Daily previews remain available when dots are hidden.",
+            kind: Boolean,
+            default: Boolean(true),
+        ),
     ],
 )

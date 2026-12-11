@@ -15,6 +15,9 @@ pub(crate) struct Preferences {
     pub show_past: bool,
     pub show_all_day: bool,
     pub default_calendar: String,
+    pub sunday_first: bool,
+    pub week_numbers: bool,
+    pub event_indicators: bool,
 }
 
 impl Default for Preferences {
@@ -24,6 +27,9 @@ impl Default for Preferences {
             show_past: true,
             show_all_day: true,
             default_calendar: String::new(),
+            sunday_first: false,
+            week_numbers: false,
+            event_indicators: true,
         }
     }
 }
@@ -46,11 +52,17 @@ impl Preferences {
         if !(1..=MAX_DAYS).contains(&days) {
             return Err("Invalid schedule duration".into());
         }
+        let (Some(Value::Text(week_start)), Some(Value::Boolean(week_numbers)), Some(Value::Boolean(event_indicators))) = (
+            values.get("calendar-week-start"), values.get("calendar-week-numbers"), values.get("calendar-event-indicators"),
+        ) else { return Err("Invalid calendar settings schema".into()); };
         Ok(Self {
             days,
             show_past: *show_past,
             show_all_day: *show_all_day,
             default_calendar: default_calendar.trim().to_owned(),
+            sunday_first: week_start == "Sunday",
+            week_numbers: *week_numbers,
+            event_indicators: *event_indicators,
         })
     }
 }
@@ -62,6 +74,21 @@ mod tests {
     #[test]
     fn manifest_defaults_match_preferences() {
         assert_eq!(Preferences::from_settings(&Values::new()).unwrap(), Preferences::default());
+    }
+
+    #[test]
+    fn calendar_preferences_are_independent_and_default_compatible() {
+        let values = Values::from([
+            ("calendar-week-start".into(), Value::Text("Sunday".into())),
+            ("calendar-week-numbers".into(), Value::Boolean(true)),
+            ("calendar-event-indicators".into(), Value::Boolean(false)),
+        ]);
+        let actual = Preferences::from_settings(&values).unwrap();
+        assert_eq!(actual, Preferences { sunday_first: true, week_numbers: true,
+            event_indicators: false, ..Preferences::default() });
+        assert!(Preferences::from_settings(&Values::from([
+            ("calendar-week-start".into(), Value::Text("Friday".into())),
+        ])).is_err());
     }
 
     #[test]

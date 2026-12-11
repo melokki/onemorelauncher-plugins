@@ -205,7 +205,7 @@ impl<P: CalendarProvider> Agenda<P> {
             };
             let indicators = self.month_cache.get(&mut self.provider, date, today, &preferences);
             self.permission_action = indicators.as_ref().err().and_then(|reason| reason.permission_action());
-            let view = month::render_with_indicators(date, today, indicators.as_ref().copied());
+            let view = month::render_with_indicators(date, today, indicators.as_ref().copied(), &preferences);
             if oml_plugin_sdk::protocol::validate_results(&view.items, query.limit).is_err()
                 || view.presentation.validate(&view.items).is_err() {
                 return error(ErrorCode::InvalidRequest, "Calendar grid exceeds the result limit or is invalid");

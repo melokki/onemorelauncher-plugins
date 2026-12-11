@@ -27,6 +27,11 @@ fn month_days(year: u32, month: u32) -> u32 {
     }
 }
 
+fn year_start(year: u32) -> u32 {
+    let y = year - 1;
+    y * 365 + y / 4 - y / 100 + y / 400
+}
+
 impl Date {
     fn new(year: u32, month: u32, day: u32) -> Option<Self> {
         if !(1..=9999).contains(&year) || !(1..=12).contains(&month) || !(1..=month_days(year, month)).contains(&day) {
@@ -60,10 +65,22 @@ impl Date {
 
     /// Monday = 0. 0001-01-01 was Monday in the proleptic Gregorian calendar.
     fn first_weekday(self) -> u32 {
-        let y = self.year - 1;
-        let before_year = y * 365 + y / 4 - y / 100 + y / 400;
-        let before_month: u32 = (1..self.month).map(|m| month_days(self.year, m)).sum();
-        (before_year + before_month) % 7
+        (year_start(self.year) + self.before_month()) % 7
+    }
+
+    fn before_month(self) -> u32 { (1..self.month).map(|m| month_days(self.year, m)).sum() }
+
+    fn row_week_number(self, first: u32, row: u32, sunday_first: bool) -> String {
+        // ISO assigns a week to the year containing its Thursday. A
+        // Sunday-first row is labelled by its Monday's ISO week.
+        let thursday = i64::from(year_start(self.year) + self.before_month()) - i64::from(first)
+            + i64::from(row * 7) + if sunday_first { 4 } else { 3 };
+        let start = i64::from(year_start(self.year));
+        let end = i64::from(year_start(self.year + 1));
+        if thursday < 0 || thursday >= i64::from(year_start(10000)) { return String::new(); }
+        let iso_start = if thursday < start { i64::from(year_start(self.year - 1)) }
+            else if thursday >= end { end } else { start };
+        format!("{:02}", (thursday - iso_start) / 7 + 1)
     }
 }
 
@@ -99,17 +116,22 @@ fn add_target(view: &mut MonthView, id: String, title: String, action_id: &'stat
 
 #[cfg(test)]
 fn render(date: Date, today: Date) -> MonthView {
-    render_with_indicators(date, today, Err(&CalendarError::UnsupportedPlatform))
+    render_with_indicators(date, today, Err(&CalendarError::UnsupportedPlatform), &Preferences::default())
 }
 
-pub(crate) fn render_with_indicators(date: Date, today: Date, indicators: Result<&MonthIndicators, &CalendarError>) -> MonthView {
+pub(crate) fn render_with_indicators(date: Date, today: Date, indicators: Result<&MonthIndicators, &CalendarError>, preferences: &Preferences) -> MonthView {
     let mut view = MonthView { items: Vec::new(), presentation: ListPresentation::default(), actions: BTreeMap::new() };
-    let first = date.first_weekday();
+    let first = (date.first_weekday() + u32::from(preferences.sunday_first)) % 7;
+    let row_headings = if preferences.week_numbers {
+        (0..6).map(|row| date.row_week_number(first, row, preferences.sunday_first)).collect()
+    } else { Vec::new() };
+    let headings = if preferences.sunday_first { ["S", "M", "T", "W", "T", "F", "S"] }
+        else { ["M", "T", "W", "T", "F", "S", "S"] };
     let days = month_days(date.year, date.month);
     let previous_days = date.shift_month(-1).map(|d| month_days(d.year, d.month));
     let has_next = date.shift_month(1).is_some();
     let cells = (0..42).map(|index| {
-        let tone = if index % 7 >= 5 { Tone::Muted } else { Tone::Normal };
+        let tone = if (index + if preferences.sunday_first { 6 } else { 0 }) % 7 >= 5 { Tone::Muted } else { Tone::Normal };
         if index < first || index >= first + days {
             let label = if index < first {
                 previous_days.map(|n| n - first + index + 1)
@@ -122,8 +144,11 @@ pub(crate) fn render_with_indicators(date: Date, today: Date, indicators: Result
         let day = index - first + 1;
         let cell = Date { day, ..date };
         let id = format!("day-{}", cell.key());
-        let markers = indicators.ok().and_then(|data| data.days.get(&day)).cloned().unwrap_or_default();
-        let (action, label, query) = if markers.is_empty() {
+        let markers = if preferences.event_indicators {
+            indicators.ok().and_then(|data| data.days.get(&day)).cloned().unwrap_or_default()
+        } else { Vec::new() };
+        let has_events = indicators.ok().is_some_and(|data| data.previews.get(&day).is_some_and(|preview| preview.total > 0));
+        let (action, label, query) = if !has_events {
             ("select-date", "Select date", cell.key())
         } else {
             ("open-day", "Open day", format!("day:{}:", cell.key()))
@@ -167,11 +192,11 @@ pub(crate) fn render_with_indicators(date: Date, today: Date, indicators: Result
             subtitle: Some(match indicators {
                 Ok(data) if data.demo => "Demo calendar · Fictional events".into(),
                 Ok(_) => "PgUp / PgDn · Change month".into(),
-                Err(CalendarError::Denied | CalendarError::NotDetermined | CalendarError::Restricted | CalendarError::WriteOnly) => "Calendar access required for event dots".into(),
-                Err(_) => "Event dots unavailable".into(),
+                Err(CalendarError::Denied | CalendarError::NotDetermined | CalendarError::Restricted | CalendarError::WriteOnly) => "Calendar access required for events".into(),
+                Err(_) => "Calendar events unavailable".into(),
             }), secondary: None }),
         preferred_result: Some(format!("day-{}", date.key())),
-        grid: Some(GridPresentation { columns: 7, headings: ["M", "T", "W", "T", "F", "S", "S"].into_iter().map(str::to_owned).collect(), cells, controls, split_preview: true, date_jump: Some(GridDateJump { year: date.year, month: date.month }), recovery }),
+        grid: Some(GridPresentation { columns: 7, headings: headings.into_iter().map(str::to_owned).collect(), row_headings, cells, controls, split_preview: true, date_jump: Some(GridDateJump { year: date.year, month: date.month }), recovery }),
         ..Default::default()
     };
     view
@@ -349,6 +374,48 @@ mod tests {
     }
 
     #[test]
+    fn week_start_and_iso_labels_preserve_selected_date() {
+        let today = date("2027-01-01");
+        let data = MonthIndicators::default();
+        for (sunday_first, position, weeks) in [
+            (false, 4, ["53", "01", "02", "03", "04", "05"]),
+            (true, 5, ["53", "01", "02", "03", "04", "05"]),
+        ] {
+            let preferences = Preferences { sunday_first, week_numbers: true, ..Default::default() };
+            let view = render_with_indicators(today, today, Ok(&data), &preferences);
+            view.presentation.validate(&view.items).unwrap();
+            assert_eq!(view.presentation.preferred_result.as_deref(), Some("day-2027-01-01"));
+            let grid = view.presentation.grid.unwrap();
+            assert_eq!(grid.row_headings, weeks.map(str::to_owned));
+            assert_eq!(grid.headings[0], if sunday_first { "S" } else { "M" });
+            assert_eq!(grid.cells[position].result_id.as_deref(), Some("day-2027-01-01"));
+            assert!(grid.cells[position].highlighted);
+            assert_eq!(grid.cells[position + 1].tone, Tone::Muted);
+        }
+        let year_end = date("2026-12-31");
+        assert_eq!(year_end.row_week_number(year_end.first_weekday(), 4, false), "53");
+        assert_eq!(year_end.row_week_number(year_end.first_weekday(), 5, false), "01");
+    }
+
+    #[test]
+    fn hiding_markers_preserves_preview_and_open_day_action() {
+        let today = date("2026-12-11");
+        let preferences = Preferences { event_indicators: false, ..Default::default() };
+        let data = MonthIndicators::from_events(today, MonthEvents {
+            spans: vec![span("2026-12-11", "2026-12-11", "work", "#010203")],
+            calendars: vec![], demo: false,
+        }, &preferences).unwrap();
+        let view = render_with_indicators(today, today, Ok(&data), &preferences);
+        view.presentation.validate(&view.items).unwrap();
+        assert_eq!(view.actions["day-2026-12-11"].query, "day:2026-12-11:");
+        assert_eq!(view.actions["day-2026-12-11"].action_id, "open-day");
+        let grid = view.presentation.grid.unwrap();
+        assert!(grid.row_headings.is_empty());
+        assert!(grid.cells[11].markers.is_empty());
+        assert_eq!(grid.cells[11].preview.as_ref().unwrap().total, 1);
+    }
+
+    #[test]
     fn markers_clip_spans_and_count_distinct_calendars() {
         let spans = vec![span("2026-11-29", "2026-12-03", "a", "#010203"),
             span("2026-12-02", "2026-12-02", "a", "#010203"),
@@ -366,7 +433,7 @@ mod tests {
         assert_eq!(data.previews[&2].rows.len(), 5);
         assert_eq!(data.previews[&2].rows[0].title, "Example");
         assert_eq!(data.previews[&2].summary, "5 events");
-        let view = render_with_indicators(date("2026-12-11"), date("2026-12-11"), Ok(&data));
+        let view = render_with_indicators(date("2026-12-11"), date("2026-12-11"), Ok(&data), &Preferences::default());
         view.presentation.validate(&view.items).unwrap();
         let grid = view.presentation.grid.unwrap();
         assert_eq!(grid.cells[2].markers.len(), 3);
@@ -440,7 +507,7 @@ mod tests {
         assert_eq!(data.previews[&11].total, 8);
         assert_eq!(data.previews[&11].rows.len(), MAX_GRID_PREVIEW_ROWS);
         assert_eq!(data.previews[&11].rows[0].title, "Event 0");
-        let view = render_with_indicators(today, today, Ok(&data));
+        let view = render_with_indicators(today, today, Ok(&data), &Preferences::default());
         assert!(view.presentation.validate(&view.items).is_ok());
         let grid = view.presentation.grid.unwrap();
         assert_eq!(grid.cells[11].preview.as_ref().unwrap().total, 8);
