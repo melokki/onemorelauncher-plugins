@@ -111,7 +111,10 @@ static NSArray *calendar_catalogue(EKEventStore *store) {
         NSString *identifier = calendar.calendarIdentifier ?: @"";
         NSString *name = calendar.title ?: @"";
         if (identifier.length > 4096 || name.length > 4096) return nil;
-        [rows addObject:@{ @"id": identifier, @"name": name }];
+        NSString *source = calendar.source.title ?: @"";
+        // Source metadata is optional; do not fail event retrieval because of it.
+        if (source.length > 4096) source = @"";
+        [rows addObject:@{ @"id": identifier, @"name": name, @"source": source }];
     }
     return rows;
 }

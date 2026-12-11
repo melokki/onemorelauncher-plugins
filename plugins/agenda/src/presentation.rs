@@ -71,15 +71,37 @@ pub(crate) fn calendar_names(snapshot: &Snapshot) -> BTreeMap<String, String> {
     calendars
 }
 
+// Keep source titles display-only. Stable native IDs and legacy name matching
+// must not change when an account is renamed. Use the same labels in Manager
+// and the schedule; fall back to a numbered label only for remaining collisions.
+fn calendar_display_labels(calendars: &BTreeMap<String, String>, entries: &[crate::CalendarIdentity]) -> BTreeMap<String, String> {
+    let sources: BTreeMap<_, _> = entries.iter().filter_map(|calendar| {
+        calendar.source.as_deref().map(|source| (calendar.id.as_str(), source))
+    }).collect();
+    let base: BTreeMap<_, _> = calendars.iter().map(|(id, name)| {
+        let source = sources.get(id.as_str()).map_or_else(String::new, |source| label(source, 40, ""));
+        let display = if source.is_empty() || source == *name { name.clone() }
+            else { format!("{} · {source}", label(name, 70, "Calendar")) };
+        (id.clone(), display)
+    }).collect();
+    let mut counts = BTreeMap::new();
+    for name in base.values() { *counts.entry(name.as_str()).or_insert(0_usize) += 1; }
+    base.iter().enumerate().map(|(index, (id, name))| {
+        let duplicate = name == "All calendars" || counts.get(name.as_str()).copied().unwrap_or_default() > 1;
+        let display = if duplicate { format!("{name} ({})", index + 1) } else { name.clone() };
+        (id.clone(), display)
+    }).collect()
+}
+
 pub(crate) fn settings_info(available: Result<(Vec<crate::CalendarIdentity>, bool), CalendarError>) -> ListPresentation {
     let info = match available {
         Ok((entries, demo)) => {
-            let calendars: BTreeMap<_, _> = entries.into_iter().filter(|calendar| selectable_id(&calendar.id))
-                .map(|calendar| (calendar.id, label(&calendar.name, 100, "Calendar"))).collect();
+            let calendars: BTreeMap<_, _> = entries.iter().filter(|calendar| selectable_id(&calendar.id))
+                .map(|calendar| (calendar.id.clone(), label(&calendar.name, 100, "Calendar"))).collect();
+            let labels = calendar_display_labels(&calendars, &entries);
             let mut options = vec![SettingOption { value: String::new(), label: "All calendars".into() }];
-            for (index, (id, name)) in calendars.iter().take(63).enumerate() {
-                let duplicate = calendars.values().filter(|value| *value == name).count() > 1;
-                options.push(SettingOption { value: format!("id:{id}"), label: if duplicate { format!("{name} ({})", index + 1) } else { name.clone() } });
+            for (id, name) in labels.iter().take(63) {
+                options.push(SettingOption { value: format!("id:{id}"), label: name.clone() });
             }
             SettingsInfo { status: if demo { "Demo calendar data".into() } else { "Calendar catalogue available in this settings session".into() },
                 choices: vec![SettingChoices { setting_id: "default-calendar".into(), options }] }
@@ -101,10 +123,9 @@ pub(crate) fn schedule(snapshot: &Snapshot, query: &Query, preferences: &Prefere
     let calendar_key = |event: &crate::Event| if event.calendar_id.is_empty() { event.calendar.clone() } else { event.calendar_id.clone() };
     let calendars = calendar_names(snapshot);
     // Reserve one option for All calendars. Stable indices are scoped to this snapshot.
-    let options: Vec<_> = calendars.iter().take(63).enumerate().map(|(index, (key, name))| {
-        let duplicate = calendars.values().filter(|value| *value == name).count() > 1;
-        let display = if duplicate { format!("{name} ({})", index + 1) } else { name.clone() };
-        (key.clone(), FilterOption { id: format!("calendar-{index}"), label: display })
+    let labels = calendar_display_labels(&calendars, &snapshot.calendars);
+    let options: Vec<_> = labels.iter().take(63).enumerate().map(|(index, (key, name))| {
+        (key.clone(), FilterOption { id: format!("calendar-{index}"), label: name.clone() })
     }).collect();
     // An explicit session selection, including "all", overrides the saved default.
     // Never persist snapshot-local option IDs. A name must identify exactly one

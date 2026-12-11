@@ -64,6 +64,9 @@ mod tests {
         let catalogue: Vec<CalendarIdentity> = serde_json::from_str(r#"[{"id":"stable-id","name":"Empty calendar"}]"#).unwrap();
         let snapshot: Snapshot = serde_json::from_str(r#"{"events":[],"calendars":[{"id":"stable-id","name":"Empty calendar"}]}"#).unwrap();
         assert_eq!(snapshot.calendars, catalogue);
+        assert_eq!(catalogue[0].source, None);
+        let sourced: Vec<CalendarIdentity> = serde_json::from_str(r#"[{"id":"stable-id","name":"Calendar","source":"Work"}]"#).unwrap();
+        assert_eq!(sourced[0].source.as_deref(), Some("Work"));
         assert!(snapshot.events.is_empty());
         assert!(!snapshot.demo);
     }

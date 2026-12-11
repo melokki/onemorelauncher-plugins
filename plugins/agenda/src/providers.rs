@@ -8,7 +8,7 @@ pub trait CalendarProvider {
     fn load(&mut self, days: u8) -> Result<Snapshot, CalendarError>;
     fn catalogue(&mut self, days: u8) -> Result<(Vec<CalendarIdentity>, bool), CalendarError> {
         let snapshot = self.load(days)?;
-        let calendars = crate::presentation::calendar_names(&snapshot).into_iter().map(|(id, name)| CalendarIdentity { id, name }).collect();
+        let calendars = crate::presentation::calendar_names(&snapshot).into_iter().map(|(id, name)| CalendarIdentity { id, name, source: None }).collect();
         Ok((calendars, snapshot.demo))
     }
 }

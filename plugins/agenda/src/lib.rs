@@ -51,6 +51,8 @@ pub struct Event {
 pub struct CalendarIdentity {
     pub id: String,
     pub name: String,
+    #[cfg_attr(any(target_os = "macos", agenda_eds), serde(default))]
+    pub source: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -314,7 +316,7 @@ mod tests {
     fn stable_calendar_selection_includes_empty_calendars() {
         use oml_plugin_sdk::settings::Value;
         let mut snapshot = DemoProvider.load(7).unwrap();
-        snapshot.calendars.push(CalendarIdentity { id: "empty-calendar".into(), name: "Empty calendar".into() });
+        snapshot.calendars.push(CalendarIdentity { id: "empty-calendar".into(), name: "Empty calendar".into(), source: None });
         let mut request = query("", MAX_RESULTS);
         request.settings.insert("default-calendar".into(), Value::Text("id:empty-calendar".into()));
         let preferences = Preferences::from_settings(&request.settings).unwrap();
@@ -420,6 +422,27 @@ mod tests {
         request.filters.insert("calendar".into(), "all".into());
         let ResponseMessage::PresentedResults { items, .. } = agenda.query(4, &request) else { panic!("expected schedule"); };
         assert_eq!(items.len(), 3);
+    }
+
+    #[test]
+    fn calendar_source_labels_distinguish_accounts_without_changing_ids() {
+        let mut snapshot = DemoProvider.load(7).unwrap();
+        for event in &mut snapshot.events { event.calendar = "Calendar".into(); }
+        let ids = presentation::calendar_names(&snapshot).into_keys().collect::<Vec<_>>();
+        snapshot.calendars = ids.iter().enumerate().map(|(index, id)| CalendarIdentity {
+            id: id.clone(), name: "Calendar".into(), source: Some(if index == 0 { "iCloud" } else { "Exchange" }.into()),
+        }).collect();
+        let (_, list, _) = presentation::schedule(&snapshot, &query("", MAX_RESULTS), &Preferences::default());
+        let labels = list.filters[0].options.iter().map(|option| option.label.as_str()).collect::<Vec<_>>();
+        assert_eq!(labels, vec!["All calendars", "Calendar · iCloud", "Calendar · Exchange"]);
+        let info = presentation::settings_info(Ok((snapshot.calendars.clone(), false))).settings_info.unwrap();
+        assert_eq!(info.choices[0].options[1].value, format!("id:{}", ids[0]));
+        assert_eq!(info.choices[0].options[1].label, labels[1]);
+        assert_eq!(info.choices[0].options[2].label, labels[2]);
+        // Existing stored IDs, not account labels, remain the selection key.
+        let preferences = Preferences { default_calendar: format!("id:{}", ids[0]), ..Preferences::default() };
+        let (_, list, _) = presentation::schedule(&snapshot, &query("", MAX_RESULTS), &preferences);
+        assert_eq!(list.filters[0].selected, "calendar-0");
     }
 
     #[test]
