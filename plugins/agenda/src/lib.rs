@@ -204,6 +204,7 @@ impl<P: CalendarProvider> Agenda<P> {
                 Err(reason) => return error(ErrorCode::InvalidRequest, reason),
             };
             let indicators = self.month_cache.get(&mut self.provider, date, today, &preferences);
+            self.permission_action = indicators.as_ref().err().and_then(|reason| reason.permission_action());
             let view = month::render_with_indicators(date, today, indicators.as_ref().copied());
             if oml_plugin_sdk::protocol::validate_results(&view.items, query.limit).is_err()
                 || view.presentation.validate(&view.items).is_err() {
@@ -303,7 +304,7 @@ impl<P: CalendarProvider> Agenda<P> {
         if self.current != Some(invocation.query_id) {
             return error(ErrorCode::StaleResult, "Event selection is no longer current");
         }
-        if !self.calendar_actions.is_empty() {
+        if !self.calendar_actions.is_empty() && invocation.result_id != "calendar-access" {
             let Some(action) = self.calendar_actions.get(&invocation.result_id)
                 .filter(|action| action.action_id == invocation.action_id.as_str()) else {
                 return error(ErrorCode::StaleResult, "Calendar selection is no longer current");
@@ -320,8 +321,14 @@ impl<P: CalendarProvider> Agenda<P> {
             self.current = None;
             self.permission_action = None;
             self.snapshot = None;
+            let monthly = !self.calendar_actions.is_empty();
+            self.calendar_actions.clear();
+            self.month_cache = month::MonthCache::default();
             // Consent can change externally while the status view is open.
             if self.provider.check_access().err().and_then(CalendarError::permission_action) != Some(action) {
+                // No OS action is performed using a stale grant. The retained
+                // monthly grid can safely request a new lease and show the new state.
+                if monthly { return ResponseMessage::Invoked { outcome: Outcome::Done }; }
                 return error(ErrorCode::StaleResult, "Calendar authorization changed; reopen Agenda");
             }
             let result = match action {
@@ -423,7 +430,8 @@ mod tests {
         assert_eq!(presentation.grid.as_ref().unwrap().date_jump, Some(oml_plugin_sdk::presentation::GridDateJump { year: 2024, month: 2 }));
         assert!(presentation.grid.as_ref().unwrap().cells.iter().all(|cell| cell.markers.is_empty()));
         assert_eq!(presentation.preferred_result.as_deref(), Some("day-2024-02-29"));
-        assert_eq!(items.len(), 34);
+        assert_eq!(items.len(), 35);
+        assert_eq!(presentation.grid.as_ref().unwrap().recovery.as_ref().unwrap().result_id.as_deref(), Some("calendar-access"));
         let action = Invocation { query_id: 1, result_id: "next-year".into(), action_id: "change-page".into() };
         assert_eq!(agenda.invoke(&action), ResponseMessage::Invoked { outcome: Outcome::ReplaceQuery("2025-02-28".into()) });
         assert!(matches!(agenda.invoke(&action), ResponseMessage::Error { code: ErrorCode::StaleResult, .. }));
@@ -721,6 +729,10 @@ mod tests {
             self.check_access()?;
             Ok(Snapshot { events: Vec::new(), calendars: Vec::new(), demo: false })
         }
+        fn load_month(&mut self, year: u32, month: u32) -> Result<MonthEvents, CalendarError> {
+            self.check_access()?;
+            DemoProvider.load_month(year, month)
+        }
         fn request_access(&mut self) -> Result<(), CalendarError> {
             self.requests.set(self.requests.get() + 1);
             Ok(())
@@ -749,6 +761,51 @@ mod tests {
         }
         assert_eq!(requests.get(), 0);
         assert_eq!(settings_opens.get(), 0);
+    }
+
+    #[cfg(agenda_local_date)]
+    #[test]
+    fn calendar_permission_recovery_is_explicit_and_refreshes_the_same_month() {
+        let state = Rc::new(Cell::new(Err(CalendarError::NotDetermined)));
+        let requests = Rc::new(Cell::new(0));
+        let opens = Rc::new(Cell::new(0));
+        let mut agenda = Agenda::new(PermissionProvider { state: state.clone(), requests: requests.clone(), settings_opens: opens.clone() });
+        let mut request = query("2024-02-04", MAX_RESULTS);
+        request.mode = Some("calendar".into());
+        let ResponseMessage::PresentedResults { items, presentation } = agenda.query(1, &request) else { panic!("expected grid"); };
+        assert!(presentation.validate(&items).is_ok());
+        assert_eq!(presentation.preferred_result.as_deref(), Some("day-2024-02-04"));
+        assert_eq!(presentation.grid.as_ref().unwrap().recovery.as_ref().unwrap().result_id.as_deref(), Some("calendar-access"));
+        assert_eq!(requests.get(), 0);
+        let mut action = Invocation { query_id: 0, result_id: "calendar-access".into(), action_id: "request-access".into() };
+        assert!(matches!(agenda.invoke(&action), ResponseMessage::Error { code: ErrorCode::StaleResult, .. }));
+        action.query_id = 1;
+        assert_eq!(agenda.invoke(&action), ResponseMessage::Invoked { outcome: Outcome::Done });
+        assert_eq!(requests.get(), 1);
+        assert!(matches!(agenda.invoke(&action), ResponseMessage::Error { code: ErrorCode::StaleResult, .. }));
+        // The helper returns immediately; later the OS changes authorization.
+        state.set(Ok(()));
+        let ResponseMessage::PresentedResults { items, presentation } = agenda.query(2, &request) else { panic!("expected refreshed grid"); };
+        assert!(presentation.validate(&items).is_ok());
+        assert_eq!(presentation.preferred_result.as_deref(), Some("day-2024-02-04"));
+        let grid = presentation.grid.unwrap();
+        assert!(grid.recovery.is_none());
+        assert!(grid.cells.iter().any(|cell| !cell.markers.is_empty() && cell.preview.is_some()));
+        state.set(Err(CalendarError::Denied));
+        let ResponseMessage::PresentedResults { items, presentation } = agenda.query(3, &request) else { panic!("expected denied grid"); };
+        assert!(presentation.validate(&items).is_ok());
+        assert!(items.iter().any(|item| item.id == "calendar-access" && item.actions[0].id == "open-settings"));
+        assert_eq!(opens.get(), 0);
+        action.query_id = 3;
+        assert!(matches!(agenda.invoke(&action), ResponseMessage::Error { code: ErrorCode::StaleResult, .. }));
+        action.action_id = "open-settings".into();
+        assert_eq!(agenda.invoke(&action), ResponseMessage::Invoked { outcome: Outcome::Done });
+        assert_eq!(opens.get(), 1);
+        state.set(Err(CalendarError::Restricted));
+        let ResponseMessage::PresentedResults { items, presentation } = agenda.query(4, &request) else { panic!("expected restricted grid"); };
+        assert!(presentation.validate(&items).is_ok());
+        assert!(presentation.grid.unwrap().recovery.unwrap().result_id.is_none());
+        assert!(!items.iter().any(|item| item.id == "calendar-access"));
     }
 
     #[test]

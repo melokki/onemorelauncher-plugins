@@ -1,6 +1,6 @@
 //! Gregorian civil dates and the permission-independent monthly grid.
 use oml_plugin_sdk::{
-    presentation::{GridCell, GridControl, GridControlKind, GridDateJump, GridPresentation, GridPreview, GridPreviewRow, ListPresentation, MAX_GRID_PREVIEW_ROWS, Summary, Tone},
+    presentation::{GridCell, GridControl, GridControlKind, GridDateJump, GridPresentation, GridPreview, GridPreviewRow, GridRecovery, ListPresentation, MAX_GRID_PREVIEW_ROWS, Summary, Tone},
     protocol::{Action, SearchResult},
 };
 use crate::{CalendarError, MonthEvents, preferences::Preferences, providers::CalendarProvider};
@@ -146,6 +146,22 @@ pub(crate) fn render_with_indicators(date: Date, today: Date, indicators: Result
     }
     add_target(&mut view, "today".into(), "Today".into(), "change-page", "Today", String::new());
     controls.push(GridControl { kind: GridControlKind::Reset, result_id: "today".into() });
+    let recovery = indicators.err().map(|reason| {
+        let result_id = reason.permission_action().map(|action| {
+            let id = "calendar-access".to_owned();
+            view.items.push(SearchResult { id: id.clone(), title: action.label().into(), subtitle: None, preview: None,
+                actions: vec![Action { id: action.id().into(), label: action.label().into() }] });
+            id
+        });
+        let (title, message) = match reason {
+            CalendarError::NotDetermined | CalendarError::WriteOnly => ("Calendar access required", "Allow Agenda to read your calendars to display events and daily previews."),
+            CalendarError::Denied => ("Calendar access denied", "Enable full access in System Settings → Privacy & Security → Calendars. Return here to refresh."),
+            CalendarError::Restricted => ("Calendar access restricted", reason.message()),
+            CalendarError::TooManyEvents => ("Too many events", "This month exceeds the event limit. Dates are still available; previews cannot be loaded."),
+            _ => ("Calendar events unavailable", reason.message()),
+        };
+        GridRecovery { title: title.into(), message: message.into(), result_id }
+    });
     view.presentation = ListPresentation {
         summary: Some(Summary { title: format!("{} {}", date.month_name(), date.year),
             subtitle: Some(match indicators {
@@ -155,7 +171,7 @@ pub(crate) fn render_with_indicators(date: Date, today: Date, indicators: Result
                 Err(_) => "Event dots unavailable".into(),
             }), secondary: None }),
         preferred_result: Some(format!("day-{}", date.key())),
-        grid: Some(GridPresentation { columns: 7, headings: ["M", "T", "W", "T", "F", "S", "S"].into_iter().map(str::to_owned).collect(), cells, controls, split_preview: true, date_jump: Some(GridDateJump { year: date.year, month: date.month }) }),
+        grid: Some(GridPresentation { columns: 7, headings: ["M", "T", "W", "T", "F", "S", "S"].into_iter().map(str::to_owned).collect(), cells, controls, split_preview: true, date_jump: Some(GridDateJump { year: date.year, month: date.month }), recovery }),
         ..Default::default()
     };
     view
