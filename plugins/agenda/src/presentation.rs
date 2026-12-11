@@ -118,6 +118,41 @@ fn calendar_rgb(value: Option<&str>) -> Option<[u8; 3]> {
     Some([(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8])
 }
 
+fn event_count(count: usize) -> String {
+    if count == 1 { "1 event".into() } else { format!("{count} events") }
+}
+
+// Count the whole visible snapshot, not just the bounded result list. Native
+// providers already label today's local date; demo data has an explicit day 1.
+fn schedule_summary(snapshot: &Snapshot, visible: impl Fn(&crate::Event) -> bool, searching: bool, matched: usize, shown: usize) -> String {
+    if searching {
+        return if matched == 0 { "No matching events".into() }
+            else if shown < matched { format!("Showing {shown} of {matched} matching events") }
+            else if matched == 1 { "1 matching event".into() }
+            else { format!("{matched} matching events") };
+    }
+    if shown < matched { return format!("Showing {shown} of {matched} events"); }
+    let (mut count, mut ongoing, mut upcoming, mut all_day) = (0, 0, 0, 0);
+    for event in snapshot.events.iter().filter(|event| visible(event)) {
+        let today = if snapshot.demo { event.day_key == "01" }
+            else { event.day_label == "Today" || event.day_label.starts_with("Today · ") };
+        if !today { continue; }
+        count += 1;
+        if event.time == "All day" && event.status != EventStatus::Past { all_day += 1; }
+        else if event.status == EventStatus::Current { ongoing += 1; }
+        else if event.status == EventStatus::Upcoming { upcoming += 1; }
+    }
+    if count == 0 { return "No visible events today".into(); }
+    let mut parts = vec![format!("{} today", event_count(count))];
+    if ongoing == 0 && upcoming == 0 && all_day == 0 { parts.push("All completed".into()); }
+    else {
+        if ongoing > 0 { parts.push(format!("{ongoing} in progress")); }
+        if upcoming > 0 { parts.push(format!("{upcoming} upcoming")); }
+        if all_day > 0 { parts.push(format!("{all_day} all-day")); }
+    }
+    parts.join(" · ")
+}
+
 pub(crate) fn schedule(snapshot: &Snapshot, query: &Query, preferences: &Preferences) -> Schedule {
     let needle = query.text.trim().to_lowercase();
     let calendar_key = |event: &crate::Event| if event.calendar_id.is_empty() { event.calendar.clone() } else { event.calendar_id.clone() };
@@ -283,11 +318,7 @@ pub(crate) fn schedule(snapshot: &Snapshot, query: &Query, preferences: &Prefere
             actions,
         });
     }
-    let counts = if matched == 0 {
-        if needle.is_empty() { "No events in this schedule".into() } else { "No matching events".into() }
-    } else {
-        if items.len() == matched { format!("{matched} events") } else { format!("Showing {} of {matched} events", items.len()) }
-    };
+    let counts = schedule_summary(snapshot, visible, !needle.is_empty(), matched, items.len());
     let subtitle = if snapshot.demo { format!("Fictional data · {counts}") } else { counts };
     let presentation = ListPresentation {
         search_placeholder: Some("Filter events...".into()),
@@ -315,6 +346,30 @@ pub(crate) fn schedule(snapshot: &Snapshot, query: &Query, preferences: &Prefere
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn summary_counts_today_not_the_entire_range_and_respects_visibility() {
+        use crate::providers::{CalendarProvider, DemoProvider};
+        let snapshot = DemoProvider.load(7).unwrap();
+        assert_eq!(schedule_summary(&snapshot, |_| true, false, 7, 7), "3 events today · 1 in progress · 1 upcoming");
+        assert_eq!(schedule_summary(&snapshot, |event| event.status != EventStatus::Past, false, 6, 6), "2 events today · 1 in progress · 1 upcoming");
+        assert_eq!(schedule_summary(&snapshot, |event| event.status == EventStatus::Past, false, 1, 1), "1 event today · All completed");
+        assert_eq!(schedule_summary(&snapshot, |_| false, false, 0, 0), "No visible events today");
+        assert_eq!(schedule_summary(&snapshot, |_| true, true, 1, 1), "1 matching event");
+        assert_eq!(schedule_summary(&snapshot, |_| true, true, 3, 1), "Showing 1 of 3 matching events");
+        assert_eq!(schedule_summary(&snapshot, |_| true, false, 7, 1), "Showing 1 of 7 events");
+    }
+
+    #[test]
+    fn native_all_day_event_does_not_count_as_a_meeting_in_progress() {
+        use crate::providers::{CalendarProvider, DemoProvider};
+        let mut snapshot = DemoProvider.load(7).unwrap();
+        snapshot.demo = false;
+        snapshot.events.retain(|event| event.time == "All day");
+        snapshot.events[0].day_label = "Today · Fri, 11 Dec".into();
+        snapshot.events[0].status = EventStatus::Current;
+        assert_eq!(schedule_summary(&snapshot, |_| true, false, 1, 1), "1 event today · 1 all-day");
+    }
 
     #[test]
     fn calendar_colours_are_optional_and_bounded() {
