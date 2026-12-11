@@ -3,7 +3,7 @@
     plugins: [
         (
             id: "org.onemorelauncher.agenda",
-            version: "0.1.7",
+            version: "0.1.8",
             capabilities: [ClipboardWrite, OpenUrl],
         ),
     ],

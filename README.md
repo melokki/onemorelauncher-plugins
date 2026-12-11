@@ -20,6 +20,14 @@ works with Batch 18. Manager → Extensions → Installed provides Calculator's
 settings, including automatic math detection (enabled by default). Changes to
 activation preferences take effect on reopening the launcher. Use the Update action in Extensions to upgrade an installed Calculator; preferences are retained.
 
+## Agenda 0.1.8
+
+Agenda provides two independently configurable commands: Open Agenda for
+upcoming events and meeting actions, and Open Calendar for monthly navigation
+and daily previews. Native calendar access is read-only. macOS 14+ uses
+EventKit; Linux EDS support is experimental. See the [Agenda documentation](plugins/agenda/README.md)
+and [changelog](plugins/agenda/CHANGELOG.md) for setup and requirements.
+
 ## Local development
 
 Use sibling directories (the names matter for path dependencies):
