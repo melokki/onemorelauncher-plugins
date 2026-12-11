@@ -1,6 +1,6 @@
 //! Gregorian civil dates and the permission-independent monthly grid.
 use oml_plugin_sdk::{
-    presentation::{GridCell, GridControl, GridControlKind, GridPresentation, GridPreview, GridPreviewRow, ListPresentation, MAX_GRID_PREVIEW_ROWS, Summary, Tone},
+    presentation::{GridCell, GridControl, GridControlKind, GridDateJump, GridPresentation, GridPreview, GridPreviewRow, ListPresentation, MAX_GRID_PREVIEW_ROWS, Summary, Tone},
     protocol::{Action, SearchResult},
 };
 use crate::{CalendarError, MonthEvents, preferences::Preferences, providers::CalendarProvider};
@@ -155,7 +155,7 @@ pub(crate) fn render_with_indicators(date: Date, today: Date, indicators: Result
                 Err(_) => "Event dots unavailable".into(),
             }), secondary: None }),
         preferred_result: Some(format!("day-{}", date.key())),
-        grid: Some(GridPresentation { columns: 7, headings: ["M", "T", "W", "T", "F", "S", "S"].into_iter().map(str::to_owned).collect(), cells, controls, split_preview: true }),
+        grid: Some(GridPresentation { columns: 7, headings: ["M", "T", "W", "T", "F", "S", "S"].into_iter().map(str::to_owned).collect(), cells, controls, split_preview: true, date_jump: Some(GridDateJump { year: date.year, month: date.month }) }),
         ..Default::default()
     };
     view

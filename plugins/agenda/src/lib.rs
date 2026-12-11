@@ -420,6 +420,7 @@ mod tests {
             panic!("expected a monthly grid");
         };
         assert_eq!(presentation.summary.unwrap().title, "February 2024");
+        assert_eq!(presentation.grid.as_ref().unwrap().date_jump, Some(oml_plugin_sdk::presentation::GridDateJump { year: 2024, month: 2 }));
         assert!(presentation.grid.as_ref().unwrap().cells.iter().all(|cell| cell.markers.is_empty()));
         assert_eq!(presentation.preferred_result.as_deref(), Some("day-2024-02-29"));
         assert_eq!(items.len(), 34);
@@ -483,6 +484,15 @@ mod tests {
         let ResponseMessage::PresentedResults { presentation, .. } = agenda.query(5, &request) else { panic!("denied day") };
         assert!(presentation.status.is_some());
         assert!(presentation.navigation.is_some());
+        assert_eq!(agenda.provider.days, 1);
+        agenda.provider.allowed = true;
+        for (id, query_text, year, month) in [(6, "2028-08-01", 2028, 8), (7, "2020-09-15", 2020, 9)] {
+            request.text = query_text.into();
+            let ResponseMessage::PresentedResults { presentation, .. } = agenda.query(id, &request) else { panic!("destination grid") };
+            assert_eq!(presentation.grid.unwrap().date_jump, Some(oml_plugin_sdk::presentation::GridDateJump { year, month }));
+            assert_eq!(presentation.preferred_result, Some(format!("day-{query_text}")));
+        }
+        assert_eq!(agenda.provider.months, 3);
         assert_eq!(agenda.provider.days, 1);
     }
 
